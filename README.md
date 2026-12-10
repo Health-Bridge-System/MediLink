@@ -1,75 +1,71 @@
 # MediLink — Integrated Laboratory & Imaging System
 
+MediLink connects patient records, appointments, diagnostic orders, laboratory results, medical imaging, reports, billing and clinical decision support.
+
+## Technology
+
 | Layer | Technology |
 |---|---|
-| Frontend | React 19 + Vite, React Router, GSAP, Zod |
-| Backend | Node.js + Express 5 (NestJS-style modules, DI container, event bus), Zod, JWT |
-| Database | MySQL 8.4 through Prisma 6 (22-table ERD) |
-| Imaging | DICOM viewer in `imaging/` |
+| Frontend | React 19, Vite, React Router |
+| Backend | Node.js, Express 5, Zod, JWT |
+| Database | MySQL 8.4, Prisma 6 |
+| PACS | Orthanc with DICOMweb |
+| DICOM viewer | OHIF Viewer 3.9.2 |
+| Imaging CDSS | Python, FastAPI, pydicom and NumPy |
 
-## Run it
+## Phase 3 status
 
-Requirements: Node.js 20+, Docker.
+- Real DICOM instances are uploaded from the imaging worklist to Orthanc. The old generated canvas images and placeholder series acquisition have been removed.
+- Study and series UIDs, modality, descriptions and instance counts are read from PACS metadata and linked to the selected MediLink order.
+- OHIF opens the real study through DICOMweb. Its standard viewer tools include window/level, zoom, pan, stack scrolling, rotation, inversion, measurements, annotations and cine. MPR/3D tools depend on the uploaded study containing suitable volumetric data. OHIF viewer annotations are not yet synchronized to MediLink's separate annotation table.
+- The Python CDSS checks DICOM identifiers, patient-ID consistency, modality consistency, pixel-data availability/decoding and basic pixel-intensity range. It is explainable technical quality control, not an AI disease classifier or diagnosis.
+- Existing lab CDSS rules remain active for critical/abnormal results and possible duplicate orders.
+- The test-only CT phantom in `sample-data/` is synthetic software test data; it is not loaded into the website automatically and must not be used for clinical interpretation.
 
-```bash
-docker compose up -d                 # MySQL on localhost:3307
+## Start here
 
-cd backend
-cp .env.example .env                 # then set a long random JWT_SECRET
-npm install
-npx prisma migrate deploy            # create the 22 tables
-npm run db:seed                      # demo data
-npm run dev                          # API on http://localhost:4000/api
-npm test                             # API tests (needs the seeded database)
+Follow the Windows command-by-command instructions in [docs/phase3-runbook.md](docs/phase3-runbook.md).
 
-cd ../frontend
-npm install
-npm run dev                          # web app on http://localhost:5173
-```
+Requirements:
+- Docker Desktop running (Linux containers).
+- Node.js 20+ (Node 22 recommended).
+- npm.
+- Windows CMD or PowerShell.
 
-Demo usernames and the shared test password are listed at the top of
-`backend/prisma/seed.js`.
+The local development stack uses:
+- Web app: http://localhost:5173
+- API: http://localhost:4000/api
+- OHIF viewer: http://localhost:3001
+- Orthanc PACS REST / Explorer: http://localhost:8042
+- Python CDSS health: http://localhost:8000/health
+- MySQL: localhost:3307
+
+## Demo accounts
+
+The seed script creates demo accounts with the shared password `MediLink#2026`. Examples:
+- Radiologist: `rad.youssef`
+- Doctor: `dr.nour`
+- Administrator: `admin`
+
+**Important:** `npm run db:seed` clears and recreates the demo database. Do not run it against data you need to keep. For an existing Phase 2 database, use the one-time cleanup instructions in the Phase 3 runbook instead.
 
 ## Project structure
 
-```
+```text
 MediLink/
-├── backend/
-│   ├── prisma/            schema.prisma (the ERD), migrations, seed.js
-│   ├── src/
-│   │   ├── main.js        bootstrap
-│   │   ├── app.module.js  composition root: loads every module automatically
-│   │   ├── core/          DI container, event bus, event contract
-│   │   ├── config/        env validation (Zod)
-│   │   ├── prisma/        Prisma client
-│   │   ├── common/        guards, Zod pipe, error filter, shared helpers
-│   │   └── modules/       one folder per feature (module · controller · service · dto)
-│   └── test/              API and unit tests (node:test)
-├── frontend/src/
-│   ├── pages/             one page per route
-│   ├── components/        ui/, layout/, charts/ and feature components
-│   ├── hooks/             useApi, GSAP motion hooks
-│   └── lib/               API client, auth, Zod schemas, formatting
-├── imaging/viewer/        DICOM viewer (imported as @imaging)
-├── database/              Docker init SQL, exported schema.sql
-├── docs/                  architecture and team plan
+├── backend/                 Express API, Prisma schema, migrations and seed
+├── frontend/                React website
+├── imaging/viewer/          OHIF iframe integration
+├── cdss/                    Python DICOM quality-control service
+├── ohif/                    OHIF DICOMweb and nginx configuration
+├── sample-data/              Test-only DICOM CT phantom
+├── database/                 SQL schema and Phase 3 cleanup script
+├── docs/                     Architecture and Phase 3 runbook
 └── docker-compose.yml
 ```
 
-See [docs/architecture.md](docs/architecture.md) for how modules stay
-independent (dependency injection + events).
+## Clinical and deployment limitations
 
-## Backend modules
+This is a university project/demo configuration, not a production medical deployment. Orthanc is configured without authentication but its host ports are bound to `127.0.0.1`; do not expose these ports to a network. The demo JWT account mode should be disabled outside local demonstrations. The imaging CDSS is limited to technical DICOM quality checks; it does not provide disease predictions. A real diagnostic AI model would require an appropriate validated model, representative labelled data, external validation, clinical governance and regulatory review. The radiologist remains responsible for image interpretation and the signed report.
 
-appointments · audit · auth · billing · cdss · diagnoses · hl7 · imaging · orders ·
-patients · prescriptions · reports · results · services · staff · system
-
-## Not connected yet
-
-- **CDSS imaging model:** `CDSS_URL` is empty, so `cdss.client.js` returns placeholder
-  predictions (model name `demo-stub/...`). Point `CDSS_URL` at the Python FastAPI service
-  (`POST /analyze`) to use the real model.
-- **DICOM storage:** the viewer draws generated test images. Real studies need Orthanc
-  (DICOMweb) and Cornerstone3D, including MPR and 3D.
-- **HL7 transport:** messages are real HL7 v2.5.1 text and logged, but the ACK is
-  produced locally. `Hl7Service.transmit` is where an MLLP client to the EMR simulator goes.
+HL7 messages are still handled by the existing project workflow/EMR simulator; this Phase 3 package does not add a live hospital MLLP connection.

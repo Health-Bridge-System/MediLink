@@ -17,7 +17,7 @@ export default defineModule({
     const cdss = c.resolve('cdssService');
     events.on(EVENTS.ORDER_PLACED, 'cdss.duplicates', (p) => cdss.checkDuplicates(p));
     events.on(EVENTS.LAB_RESULTS_RECORDED, 'cdss.lab-rules', async (p) => ({ alerts: await cdss.alertsForLabResults(p) }));
-    events.on(EVENTS.IMAGING_STUDY_STORED, 'cdss.imaging-model', (p) => cdss.analyzeImaging(p));
+    events.on(EVENTS.IMAGING_STUDY_STORED, 'cdss.imaging-quality-checks', (p) => cdss.analyzeImaging(p));
   },
   routes: (r, c) => {
     const controller = new CdssController({ cdssService: c.resolve('cdssService'), events: c.resolve('events') });

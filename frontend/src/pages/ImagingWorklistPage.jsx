@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useNavigate, useOutletContext } from 'react-router-dom';
 import Icon from '../components/ui/Icon.jsx';
 import LoadState from '../components/ui/LoadState.jsx';
@@ -11,15 +11,6 @@ import { useAuth } from '../lib/AuthContext.jsx';
 import { age, relative } from '../lib/format.js';
 import { useToast } from '../lib/ToastContext.jsx';
 
-// Default acquisition protocol per modality (what the scanner would send to Orthanc).
-const PROTOCOL = {
-  CR: [{ bodyPart: 'CHEST', description: 'PA view', numInstances: 1 }, { bodyPart: 'CHEST', description: 'Lateral view', numInstances: 1 }],
-  DX: [{ bodyPart: 'KNEE', description: 'AP standing', numInstances: 1 }, { bodyPart: 'KNEE', description: 'Lateral', numInstances: 1 }],
-  CT: [{ bodyPart: 'CHEST', description: 'Axial 1.25 mm', numInstances: 64 }, { bodyPart: 'CHEST', description: 'Axial 2.5 mm', numInstances: 32 }],
-  MR: [{ bodyPart: 'HEAD', description: 'Axial T2', numInstances: 24 }, { bodyPart: 'HEAD', description: 'Axial FLAIR', numInstances: 24 }],
-  US: [{ bodyPart: 'ABDOMEN', description: 'Abdomen survey', numInstances: 12 }],
-};
-
 export default function ImagingWorklistPage() {
   const { is } = useAuth();
   const toast = useToast();
@@ -27,20 +18,52 @@ export default function ImagingWorklistPage() {
   const { refreshCounts } = useOutletContext();
   const [status, setStatus] = useState('OPEN');
   const { data, error, loading, reload } = useApi(`/orders/worklist?type=RADIOLOGY&status=${status}`);
+  const pacs = useApi('/imaging/pacs/status');
   const [busy, setBusy] = useState(null);
+  const [selectedItem, setSelectedItem] = useState(null);
+  const fileInput = useRef(null);
   const scope = useEntrance([data?.length, status]);
 
-  const acquire = async (item) => {
+  const chooseFiles = (item) => {
+    setSelectedItem(item);
+    if (fileInput.current) fileInput.current.click();
+  };
+
+  const uploadStudy = async (event) => {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = '';
+    const item = selectedItem;
+    if (!item || !files.length) return;
+
     setBusy(item.id);
     try {
-      const study = await api.post('/imaging/studies', { itemId: item.id, series: PROTOCOL[item.service.modality] ?? PROTOCOL.CR });
-      const ai = study.cdssResults[0];
-      toast.success('Study stored', `${study.series.length} series registered${ai ? ` · AI suggests “${ai.prediction}”` : ''}`);
+      let expectedStudyUid = null;
+      let orthancStudyId = null;
+
+      for (let index = 0; index < files.length; index += 1) {
+        const file = files[index];
+        const uploaded = await api.uploadDicom(
+          `/imaging/orders/${item.id}/instances`,
+          file,
+          expectedStudyUid,
+        );
+        if (!expectedStudyUid) {
+          expectedStudyUid = uploaded.dicomStudyUid;
+          orthancStudyId = uploaded.orthancStudyId;
+        }
+      }
+
+      const study = await api.post(`/imaging/orders/${item.id}/finalize`, { orthancStudyId });
+      toast.success('DICOM study stored in PACS', `${files.length} instance(s) uploaded · ${study.series.length} series registered`);
       refreshCounts();
+      await reload();
       navigate(`/imaging/${study.id}`);
     } catch (err) {
-      toast.error('Could not register the study', err.message);
+      toast.error('DICOM upload failed', err.message);
+      await reload();
+    } finally {
       setBusy(null);
+      setSelectedItem(null);
     }
   };
 
@@ -48,20 +71,40 @@ export default function ImagingWorklistPage() {
     <div ref={scope}>
       <PageHead
         title="Imaging worklist"
-        subtitle="Acquire the study, review the AI suggestion, then write and sign the report."
+        subtitle="Upload the real DICOM files from one study. MediLink stores them in Orthanc PACS, reads the actual study and series metadata, then runs technical CDSS checks."
         actions={
-          <div className="segmented">
-            {[
-              ['OPEN', 'Open'],
-              ['COMPLETED', 'Reported'],
-            ].map(([v, l]) => (
-              <button key={v} className={status === v ? 'on' : ''} onClick={() => setStatus(v)}>
-                {l}
-              </button>
-            ))}
+          <div className="row">
+            <span className={`badge ${pacs.data?.connected ? 'tone-lab' : 'tone-danger'}`}>
+              <span className="badge-dot" />
+              {pacs.loading ? 'Checking PACS…' : pacs.data?.connected ? 'PACS connected' : 'PACS offline'}
+            </span>
+            <div className="segmented">
+              {[
+                ['OPEN', 'Open'],
+                ['COMPLETED', 'Reported'],
+              ].map(([v, l]) => (
+                <button key={v} className={status === v ? 'on' : ''} onClick={() => setStatus(v)}>
+                  {l}
+                </button>
+              ))}
+            </div>
           </div>
         }
       />
+
+      <input
+        ref={fileInput}
+        type="file"
+        accept=".dcm,application/dicom,application/octet-stream"
+        multiple
+        onChange={uploadStudy}
+        style={{ display: 'none' }}
+      />
+
+      <div className="callout small" style={{ marginBottom: 16 }}>
+        Select all instances belonging to one DICOM study. Do not upload a ZIP file or mix files from different studies.
+        For a CT/MR stack, select every slice in the series (and any additional series from that same study).
+      </div>
 
       <div className="card" data-animate>
         <LoadState loading={loading} error={error} onRetry={reload}>
@@ -72,7 +115,7 @@ export default function ImagingWorklistPage() {
                   <th>Exam</th>
                   <th>Patient</th>
                   <th>Priority</th>
-                  <th>AI (CDSS)</th>
+                  <th>CDSS quality review</th>
                   <th>Report</th>
                   <th />
                 </tr>
@@ -80,7 +123,7 @@ export default function ImagingWorklistPage() {
               <tbody>
                 {data?.map((item) => {
                   const study = item.imagingStudy;
-                  const ai = study?.cdssResults?.[0];
+                  const qc = study?.cdssResults?.[0];
                   return (
                     <tr key={item.id} data-animate>
                       <td>
@@ -108,15 +151,13 @@ export default function ImagingWorklistPage() {
                         <StatusBadge value={item.order.priority} dot={false} />
                       </td>
                       <td>
-                        {ai ? (
+                        {qc ? (
                           <div>
-                            <div className="small strong">
-                              {ai.prediction} · {Math.round(Number(ai.confidence) * 100)}%
-                            </div>
-                            <StatusBadge value={ai.reviewStatus} />
+                            <div className="small strong">{qc.prediction}</div>
+                            <StatusBadge value={qc.reviewStatus} />
                           </div>
                         ) : (
-                          <span className="small muted">{study ? 'Analysing…' : 'After acquisition'}</span>
+                          <span className="small muted">{study ? 'Quality checks pending' : 'After DICOM upload'}</span>
                         )}
                       </td>
                       <td>{study?.report ? <StatusBadge value={study.report.status} /> : <span className="small muted">{study ? 'Not started' : '—'}</span>}</td>
@@ -127,9 +168,9 @@ export default function ImagingWorklistPage() {
                           </Link>
                         ) : (
                           is('RADIOLOGIST') && (
-                            <button className="btn btn-primary btn-sm" onClick={() => acquire(item)} disabled={busy === item.id}>
-                              {busy === item.id && <span className="spinner" />}
-                              Acquire &amp; store
+                            <button className="btn btn-primary btn-sm" onClick={() => chooseFiles(item)} disabled={busy === item.id || !pacs.data?.connected}>
+                              {busy === item.id ? <span className="spinner" /> : <Icon name="upload" size={14} />}
+                              Upload DICOM
                             </button>
                           )
                         )}

@@ -1,28 +1,7 @@
-# MediLink imaging
+# MediLink DICOM integration
 
-DICOM viewer code, kept separate from the main React UI as agreed in the
-project code style. The frontend imports it through the `@imaging` alias
-(see `frontend/vite.config.js`).
+The website no longer renders generated/synthetic image pixels. A radiologist uploads real DICOM instances from an imaging order. The backend forwards each file to Orthanc, then reads the real StudyInstanceUID and SeriesInstanceUID values from PACS before creating the MediLink study records.
 
-```
-imaging/
-└── viewer/
-    ├── DicomViewer.jsx     viewer component: window/level, zoom, pan, rotate,
-    │                       invert, slice scrolling, length measurement
-    └── syntheticImage.js   generated grayscale test images (no patient data)
-```
+OHIF Viewer is served separately at `http://localhost:3001` and is embedded in the MediLink study page. It retrieves images from Orthanc using DICOMweb through the local nginx proxy. Standard tools are provided by OHIF; availability of MPR/3D depends on the modality and whether the uploaded study contains a suitable volumetric stack.
 
-## Libraries
-
-| Library | Version | Used for |
-|---|---|---|
-| React | 19.x (from `frontend/`) | Viewer component |
-| GSAP | 3.15.x (from `frontend/`) | Image fade-in when switching series |
-
-## Next steps
-
-- Store studies in **Orthanc** and read them through **DICOMweb**.
-- Replace `syntheticImage.js` with **Cornerstone3D** (`@cornerstonejs/core`,
-  `@cornerstonejs/tools`, `@cornerstonejs/dicom-image-loader`) for real DICOM,
-  MPR and 3D volume rendering. Record each package and its version here.
-- Use anonymized sample data only; never commit real patient DICOM files.
+The `sample-data/ct-phantom` folder contains a small, synthetic CT phantom with three DICOM slices for software smoke testing only. It is not clinical data and is not automatically inserted into the app.

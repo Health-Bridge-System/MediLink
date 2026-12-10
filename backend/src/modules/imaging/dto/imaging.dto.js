@@ -1,21 +1,9 @@
 import { z } from 'zod';
 
-const modality = z.enum(['CR', 'DX', 'CT', 'MR', 'US']);
+export const itemIdParam = z.object({ itemId: z.coerce.number().int().positive() });
 
-export const createStudyDto = z.object({
-  itemId: z.coerce.number().int().positive(),
-  performedAt: z.coerce.date().optional(),
-  series: z
-    .array(
-      z.object({
-        modality: modality.optional(),
-        bodyPart: z.string().trim().max(50).optional(),
-        description: z.string().trim().max(255).optional(),
-        numInstances: z.coerce.number().int().min(1).max(5000).default(1),
-      }),
-    )
-    .min(1, 'A study needs at least one series')
-    .max(20),
+export const finalizeStudyDto = z.object({
+  orthancStudyId: z.string().trim().min(1).max(128),
 });
 
 export const upsertReportDto = z
