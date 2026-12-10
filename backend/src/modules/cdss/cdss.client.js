@@ -40,7 +40,9 @@ export async function fetchVolume({ studyUid, seriesUid, maxSize = 256 }, cdssUr
   const res = await fetch(`${cdssUrl.replace(/\/$/, '')}/volume?${query}`, { signal: AbortSignal.timeout(150_000) });
   if (!res.ok) {
     const body = await res.json().catch(() => null);
-    throw new Error(`CDSS service responded ${res.status}: ${body?.detail ?? res.statusText}`);
+    const error = new Error(`CDSS service responded ${res.status}: ${body?.detail ?? res.statusText}`);
+    error.status = res.status;
+    throw error;
   }
   return { meta: JSON.parse(res.headers.get('x-volume-meta') ?? '{}'), body: Buffer.from(await res.arrayBuffer()) };
 }

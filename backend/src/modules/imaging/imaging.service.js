@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, NotFoundException } from '../../common/exceptions/http.exception.js';
+import { BadRequestException, ForbiddenException, NotFoundException, ServiceUnavailableException } from '../../common/exceptions/http.exception.js';
 import { assertPatientAccess } from '../../common/guards/roles.guard.js';
 import { EVENTS } from '../../core/events.js';
 import { fetchVolume } from '../cdss/cdss.client.js';
@@ -55,7 +55,14 @@ export class ImagingService {
     if (!series.study.imagePath?.startsWith('orthanc://')) {
       throw new BadRequestException('This series has no DICOM images in the PACS.');
     }
-    return fetchVolume({ studyUid: series.study.dicomStudyUid, seriesUid: series.seriesUid }, this.cdssUrl);
+    try {
+      return await fetchVolume({ studyUid: series.study.dicomStudyUid, seriesUid: series.seriesUid }, this.cdssUrl);
+    } catch (error) {
+      if (error.status === 404) {
+        throw new NotFoundException('The images for this study are not in the PACS. Upload the DICOM files for this order to view them.');
+      }
+      throw new ServiceUnavailableException('The image service is not available. Start it with docker compose up -d.');
+    }
   }
 
   async removeAnnotation(user, id) {

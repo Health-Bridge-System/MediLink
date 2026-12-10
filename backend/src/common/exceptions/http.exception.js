@@ -35,3 +35,9 @@ export class ConflictException extends HttpException {
     super(409, message);
   }
 }
+
+export class ServiceUnavailableException extends HttpException {
+  constructor(message = 'Service unavailable') {
+    super(503, message);
+  }
+}
