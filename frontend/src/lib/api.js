@@ -69,7 +69,28 @@ async function uploadDicom(path, file, expectedStudyUid) {
   return data;
 }
 
+// Loads a series as raw int16 Hounsfield units plus its JSON metadata header.
+async function getVolume(path) {
+  const headers = {};
+  const token = tokenStore.get();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  let res;
+  try {
+    res = await fetch(`/api${path}`, { headers });
+  } catch {
+    throw new ApiError(0, 'Cannot reach the MediLink server. Is the backend running?');
+  }
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    if (res.status === 401 && token) onUnauthorized();
+    throw new ApiError(res.status, data?.message ?? `Could not load the images (${res.status})`);
+  }
+  return { meta: JSON.parse(res.headers.get('X-Volume-Meta') ?? '{}'), buffer: await res.arrayBuffer() };
+}
+
 export const api = {
+  getVolume,
+  del: (path) => request('DELETE', path),
   get: (path) => request('GET', path),
   post: (path, body) => request('POST', path, body ?? {}),
   uploadDicom,
