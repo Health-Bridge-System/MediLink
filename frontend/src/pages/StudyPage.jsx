@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import CdssResultCard from '../components/CdssResultCard.jsx';
 import DicomViewer from '@imaging/viewer/DicomViewer.jsx';
+import StudyImaging from '@imaging/viewer/v3/StudyImaging.jsx';
+import { dicomClient } from '../lib/dicomClient.js';
 import ReportEditor from '../components/ReportEditor.jsx';
 import Icon from '../components/ui/Icon.jsx';
 import LoadState from '../components/ui/LoadState.jsx';
@@ -73,16 +75,29 @@ export default function StudyPage() {
 
             <div className="grid grid-main" style={{ alignItems: 'start' }}>
               <div className="stack" data-animate>
-                <DicomViewer
+                <StudyImaging
                   study={study}
                   series={series}
                   patient={patient}
-                  canMeasure={clinician}
-                  onMeasure={(points, mm) =>
-                    run(
-                      () => api.post(`/imaging/series/${series.id}/annotations`, { type: 'LENGTH', geometry: { points, value: mm, unit: 'mm' }, note: 'Length measurement' }),
-                      `Measurement saved · ${mm} mm`,
-                    )
+                  client={dicomClient}
+                  canAnnotate={clinician}
+                  canManage={is('RADIOLOGIST', 'ADMIN')}
+                  showCdss={!is('PATIENT')}
+                  onChanged={reload}
+                  notify={toast}
+                  fallback={
+                    <DicomViewer
+                      study={study}
+                      series={series}
+                      patient={patient}
+                      canMeasure={clinician}
+                      onMeasure={(points, mm) =>
+                        run(
+                          () => api.post(`/imaging/series/${series.id}/annotations`, { type: 'LENGTH', geometry: { points, value: mm, unit: 'mm' }, note: 'Length measurement' }),
+                          `Measurement saved · ${mm} mm`,
+                        )
+                      }
+                    />
                   }
                 />
                 {series.annotations?.length > 0 && (
@@ -100,7 +115,8 @@ export default function StudyPage() {
                             </span>
                             <div style={{ flex: 1 }}>
                               <div className="small strong">
-                                {a.type === 'ANGLE' ? 'Angle' : 'Length'} · {a.geometry.value} {a.geometry.unit === 'deg' ? '°' : a.geometry.unit}
+                                {{ ANGLE: 'Angle', ROI: 'ROI', TEXT: 'Note', ARROW: 'Arrow' }[a.type] ?? 'Length'}
+                                {a.geometry.value !== undefined && ` · ${a.geometry.value} ${a.geometry.unit === 'deg' ? '°' : a.geometry.unit === 'mm2' ? 'mm²' : (a.geometry.unit ?? '')}`}
                               </div>
                               <div className="small muted">
                                 {a.staff.fullName} · {dateTime(a.createdAt)}

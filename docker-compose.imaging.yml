@@ -1,0 +1,40 @@
+# Phase 3 imaging stack: Orthanc PACS + Python CDSS service.
+# Run together with the database:
+#   docker compose -f docker-compose.yml -f docker-compose.imaging.yml up -d --build
+services:
+  orthanc:
+    image: orthancteam/orthanc:24.12.1
+    container_name: medilink-orthanc
+    restart: unless-stopped
+    environment:
+      ORTHANC__NAME: MediLink PACS
+      ORTHANC__AUTHENTICATION_ENABLED: "true"
+      ORTHANC__REGISTERED_USERS: '{"medilink": "medilink_pacs"}'
+      ORTHANC__DICOM_AET: MEDILINK
+      ORTHANC__STABLE_AGE: "5"
+      DICOM_WEB_PLUGIN_ENABLED: "true"
+      VERBOSE_STARTUP: "false"
+    ports:
+      - "127.0.0.1:8042:8042"   # REST API + Orthanc Explorer (used by the backend)
+      - "127.0.0.1:4242:4242"   # DICOM C-STORE from modalities
+    volumes:
+      - medilink-orthanc:/var/lib/orthanc/db
+
+  cdss:
+    build: ./cdss-service
+    container_name: medilink-cdss
+    restart: unless-stopped
+    depends_on: [orthanc]
+    environment:
+      ORTHANC_URL: http://orthanc:8042
+      ORTHANC_USER: medilink
+      ORTHANC_PASSWORD: medilink_pacs
+      CDSS_DATA_DIR: /data
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - medilink-cdss:/data
+
+volumes:
+  medilink-orthanc:
+  medilink-cdss:
