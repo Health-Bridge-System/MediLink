@@ -192,7 +192,19 @@ If those accounts do not exist, the database has not been seeded. Only seed if t
 
 MediLink sends each file to Orthanc. After upload, the backend reads the real Study UID, Series UIDs, modality and instance counts from PACS, links the study to the selected order, and starts the Python quality checks. The study page opens after the upload is finalized.
 
-### C. Use the OHIF viewer
+### C. Use the MediLink viewer
+
+The study page opens the MediLink viewer, which loads the series from the PACS as a volume:
+
+- **Stack:** scroll, zoom, pan, rotate, invert, window/level presets, and Smooth / Sharpen / Noise reduction filters.
+- **MPR:** axial, coronal and sagittal planes with a linked crosshair.
+- **3D:** volume rendering (MIP, bone, lungs); drag to rotate.
+- **Compare:** another study of the same patient side by side with linked scrolling.
+- **Length, ROI and Note** tools save annotations to the patient record.
+
+For a full test, upload `sample-data\chest-ct-baseline` to one **CT Chest** order and `sample-data\chest-ct-followup` to a second **CT Chest** order for the same patient.
+
+### C2. Use the OHIF viewer (optional)
 
 On the study page, the embedded OHIF viewer should load the images from Orthanc through DICOMweb. Try:
 - Window/level (contrast and brightness)

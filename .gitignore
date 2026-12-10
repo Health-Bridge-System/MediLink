@@ -8,6 +8,12 @@ build/
 # software test phantom is intentionally tracked.
 *.dcm
 !sample-data/ct-phantom/*.dcm
+!sample-data/chest-ct-baseline/*.dcm
+!sample-data/chest-ct-followup/*.dcm
 
 __pycache__/
 *.pyc
+
+# Database dumps can contain account data; keep them out of the repository.
+*.sql.bak
+backup-*.sql
