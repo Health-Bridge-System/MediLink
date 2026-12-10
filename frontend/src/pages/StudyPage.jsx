@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import CdssResultCard from '../components/CdssResultCard.jsx';
-import DicomViewer from '@imaging/viewer/DicomViewer.jsx';
+import MedilinkViewer from '@imaging/viewer/MedilinkViewer.jsx';
 import ReportEditor from '../components/ReportEditor.jsx';
 import Icon from '../components/ui/Icon.jsx';
 import LoadState from '../components/ui/LoadState.jsx';
@@ -15,7 +15,7 @@ import { useToast } from '../lib/ToastContext.jsx';
 
 export default function StudyPage() {
   const { id } = useParams();
-  const { is } = useAuth();
+  const { is, user } = useAuth();
   const toast = useToast();
   const { data: study, error, loading, reload } = useApi(`/imaging/studies/${id}`);
   const [busy, setBusy] = useState(false);
@@ -63,7 +63,15 @@ export default function StudyPage() {
 
             <div className="grid grid-main" style={{ alignItems: 'start' }}>
               <div className="stack" data-animate>
-                <DicomViewer study={study} patient={patient} />
+                <MedilinkViewer
+                  study={study}
+                  patient={patient}
+                  api={api}
+                  user={user}
+                  canAnnotate={is('RADIOLOGIST', 'DOCTOR') && study.report?.status !== 'FINAL'}
+                  toast={toast}
+                  onChanged={reload}
+                />
                 <div className="card">
                   <div className="card-head">
                     <h3>Study series</h3>
@@ -100,7 +108,7 @@ export default function StudyPage() {
                     onReview={(reviewStatus) =>
                       run(() => api.patch(`/cdss/results/${study.cdssResults[0].id}/review`, { reviewStatus }), reviewStatus === 'ACCEPTED' ? 'CDSS review accepted' : 'CDSS review rejected')
                     }
-                    onRerun={() => run(() => api.post(`/imaging/studies/${study.id}/analyze`), 'DICOM quality checks finished')}
+                    onRerun={() => run(() => api.post(`/imaging/studies/${study.id}/analyze`), 'Image analysis finished')}
                   />
                 )}
                 <ReportEditor

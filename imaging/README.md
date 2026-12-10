@@ -1,7 +1,35 @@
-# MediLink DICOM integration
+# MediLink DICOM imaging
 
-The website no longer renders generated/synthetic image pixels. A radiologist uploads real DICOM instances from an imaging order. The backend forwards each file to Orthanc, then reads the real StudyInstanceUID and SeriesInstanceUID values from PACS before creating the MediLink study records.
+## How images flow
 
-OHIF Viewer is served separately at `http://localhost:3001` and is embedded in the MediLink study page. It retrieves images from Orthanc using DICOMweb through the local nginx proxy. Standard tools are provided by OHIF; availability of MPR/3D depends on the modality and whether the uploaded study contains a suitable volumetric stack.
+1. A radiologist uploads real DICOM files on an imaging order. The backend sends each file to the **Orthanc PACS** and links the study to the order using the real Study and Series UIDs.
+2. The **Python CDSS service** (`cdss/`) reads the study from Orthanc with pydicom, runs image quality checks and, for chest CT, the guideline rules below.
+3. The **MediLink viewer** (`imaging/viewer/`) loads each series as a Hounsfield-unit volume through `GET /api/imaging/series/:id/volume`, which the CDSS service builds from the PACS.
+4. **OHIF** remains available as a second viewer (`Open in OHIF` on the study page, `http://localhost:3001`).
 
-The `sample-data/ct-phantom` folder contains a small, synthetic CT phantom with three DICOM slices for software smoke testing only. It is not clinical data and is not automatically inserted into the app.
+## MediLink viewer
+
+| Mode | What it does |
+|---|---|
+| Stack | Scroll slices, zoom, pan, rotate 90°, invert, window/level (drag or presets: lung, soft tissue, bone, brain) |
+| Filters | Smooth (Gaussian), Sharpen (Laplacian), Noise reduction (3×3 median) |
+| MPR | Axial, coronal and sagittal planes linked by a crosshair (click any plane to move the others) |
+| 3D | CPU ray-cast volume rendering: maximum intensity projection, bone/soft tissue, airways/lungs; drag to rotate |
+| Compare | Side-by-side with another study of the same patient, with linked scrolling (e.g. baseline vs follow-up, CT vs MRI) |
+| Annotations | Length (mm), ROI (mean HU, area), and text notes are saved to the patient record (`annotation` table) and shown on the slice |
+| CDSS markers | Nodules found by the CDSS are circled on their slices |
+
+Files: `volume.js` (slicing, filters, window/level, rendering), `Viewport.jsx` (one image panel and its mouse tools), `MedilinkViewer.jsx` (modes, toolbar, compare, annotation list).
+
+## Chest CT decision support
+
+`cdss/ct_analysis.py` segments the lungs by Hounsfield thresholds and applies:
+
+- **Emphysema index (LAA%-950):** share of lung voxels below -950 HU; 5% or more is reported as an emphysema pattern.
+- **Lung nodules:** compact solid structures 3–30 mm inside the lungs (long thin vessels are excluded by a shape test), measured by equivalent-sphere diameter and mapped to the **Fleischner Society 2017** follow-up advice.
+
+Other modalities receive quality checks only. Results are decision support for the radiologist, not a diagnosis.
+
+## Test data
+
+`sample-data/chest-ct-baseline` and `sample-data/chest-ct-followup` are synthetic chest CT phantoms (80 slices) made by `sample-data/generate_chest_ct.py`. The nodule grows from 7 mm to 11 mm between them, which demonstrates the CDSS and compare mode. `sample-data/ct-phantom` is a small 16-slice test series without lungs.

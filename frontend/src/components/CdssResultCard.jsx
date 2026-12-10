@@ -8,10 +8,31 @@ import { relative } from '../lib/format.js';
 
 const severityTone = (severity) => (severity === 'WARNING' || severity === 'ERROR' ? 'tone-warn' : 'tone-info');
 
-// The result is a technical quality-control report, not an automated disease diagnosis.
+function CheckList({ items }) {
+  return (
+    <div className="stack" style={{ gap: 9 }}>
+      {items.map((check, i) => (
+        <div key={`${check.code}-${i}`} className="row" style={{ alignItems: 'flex-start', flexWrap: 'nowrap' }}>
+          <span className={`list-icon ${severityTone(check.severity)}`} style={{ width: 28, height: 28 }}>
+            <Icon name={check.severity === 'WARNING' || check.severity === 'ERROR' ? 'alert' : 'check'} size={14} />
+          </span>
+          <div style={{ flex: 1 }}>
+            <div className="small strong">{check.title}</div>
+            <div className="small muted">{check.detail}</div>
+          </div>
+          <StatusBadge value={check.severity} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// Chest CT results come from published rules (emphysema index, Fleischner 2017);
+// other modalities get a technical quality-control report. Neither is a diagnosis.
 export default function CdssResultCard({ result, canReview, canRerun, onReview, onRerun, busy }) {
   const ref = useRef(null);
   const isQualityReport = result?.details?.kind === 'image_quality';
+  const isGuidelines = result?.details?.kind === 'chest_ct_guidelines';
   const checks = result?.details?.checks ?? [];
   const scores = Object.entries(result?.details?.scores ?? {}).sort((a, b) => b[1] - a[1]);
 
@@ -40,30 +61,41 @@ export default function CdssResultCard({ result, canReview, canRerun, onReview, 
         ) : (
           <div className="stack" style={{ gap: 12 }}>
             <div>
-              <div className="small muted">{isQualityReport ? 'DICOM technical review' : 'Suggested finding'}</div>
+              <div className="small muted">{isQualityReport ? 'DICOM technical review' : isGuidelines ? 'Guideline-based findings' : 'Suggested finding'}</div>
               <div style={{ fontSize: 19, fontWeight: 800, color: 'var(--imaging)' }}>{result.prediction}</div>
               <div className="small muted mono">
                 {result.modelName} · {relative(result.createdAt)}
               </div>
             </div>
 
-            {isQualityReport ? (
+            {isGuidelines ? (
               <>
                 <div className="callout small">{result.details.summary}</div>
-                <div className="stack" style={{ gap: 9 }}>
-                  {checks.map((check) => (
-                    <div key={check.code} className="row" style={{ alignItems: 'flex-start', flexWrap: 'nowrap' }}>
-                      <span className={`list-icon ${severityTone(check.severity)}`} style={{ width: 28, height: 28 }}>
-                        <Icon name={check.severity === 'WARNING' || check.severity === 'ERROR' ? 'alert' : 'check'} size={14} />
-                      </span>
-                      <div style={{ flex: 1 }}>
-                        <div className="small strong">{check.title}</div>
-                        <div className="small muted">{check.detail}</div>
-                      </div>
-                      <StatusBadge value={check.severity} />
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8 }}>
+                  {Object.entries(result.details.scores ?? {}).map(([label, value]) => (
+                    <div key={label} style={{ border: '1px solid var(--line)', borderRadius: 10, padding: '8px 10px' }}>
+                      <div className="small muted">{label}</div>
+                      <div className="strong" style={{ fontSize: 17 }}>{value}</div>
                     </div>
                   ))}
                 </div>
+                <CheckList items={result.details.findings ?? []} />
+                <details>
+                  <summary className="small strong" style={{ cursor: 'pointer' }}>Image quality checks ({checks.length})</summary>
+                  <div style={{ marginTop: 10 }}>
+                    <CheckList items={checks} />
+                  </div>
+                </details>
+                <ul className="small muted" style={{ margin: 0, paddingLeft: 18 }}>
+                  {(result.details.limitations ?? []).map((l) => (
+                    <li key={l}>{l}</li>
+                  ))}
+                </ul>
+              </>
+            ) : isQualityReport ? (
+              <>
+                <div className="callout small">{result.details.summary}</div>
+                <CheckList items={checks} />
                 <div className="callout small">
                   <Icon name="alert" size={15} />
                   Technical metadata and pixel-data checks only. This service does not detect or rule out disease; a radiologist must interpret the images.
@@ -104,7 +136,7 @@ export default function CdssResultCard({ result, canReview, canRerun, onReview, 
         )}
         {canRerun && (
           <button className="btn btn-ghost btn-sm" style={{ marginTop: 10 }} onClick={onRerun} disabled={busy}>
-            <Icon name="refresh" size={14} /> Run quality checks again
+            <Icon name="refresh" size={14} /> Run analysis again
           </button>
         )}
       </div>
