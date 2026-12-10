@@ -32,8 +32,10 @@ function dicomPerformedAt(tags = {}) {
 }
 
 export class ImagingService {
-  constructor({ prisma, events, pacsClient, cdssUrl }) {
+  constructor({ prisma, events, pacsClient, cdssUrl, demoMode = false }) {
     this.prisma = prisma;
+    // Demo mode: the same test files may be uploaded to several orders; each gets its own copy.
+    this.demoMode = demoMode;
     this.cdssUrl = cdssUrl;
     this.events = events;
     this.pacsClient = pacsClient;
@@ -63,6 +65,33 @@ export class ImagingService {
       }
       throw new ServiceUnavailableException('The image service is not available. Start it with docker compose up -d.');
     }
+  }
+
+  // Admin-only clean-up: removes a study (wrong upload or demo record) from MediLink and
+  // the PACS, then reopens its order item so the correct images can be uploaded.
+  async removeStudy(id) {
+    const study = await this.prisma.imagingStudy.findUnique({ where: { id }, include: { report: true, item: true } });
+    if (!study) throw new NotFoundException('Imaging study not found');
+    if (study.report?.status === 'FINAL') {
+      throw new BadRequestException('This study has a signed report and is part of the medical record, so it cannot be removed.');
+    }
+
+    let pacs = 'not stored in the PACS';
+    const orthancId = study.imagePath?.match(/^orthanc:\/\/studies\/(.+)$/)?.[1];
+    if (orthancId) {
+      try {
+        pacs = (await this.pacsClient.deleteStudy(orthancId)) ? 'deleted from the PACS' : 'not found in the PACS';
+      } catch (error) {
+        throw new ServiceUnavailableException(`The PACS could not delete the images: ${error.message}`);
+      }
+    }
+
+    await this.prisma.$transaction([
+      this.prisma.imagingStudy.delete({ where: { id } }),
+      this.prisma.orderItem.update({ where: { id: study.itemId }, data: { status: 'ORDERED', performedBy: null, completedAt: null } }),
+    ]);
+    await this.events.emit(EVENTS.ORDER_ITEM_CHANGED, { orderId: study.item.orderId });
+    return { id, itemId: study.itemId, orderId: study.item.orderId, pacs };
   }
 
   async removeAnnotation(user, id) {
@@ -117,7 +146,7 @@ export class ImagingService {
     }
 
     const linkedStudy = await this.prisma.imagingStudy.findUnique({ where: { dicomStudyUid: studyUid } });
-    if (linkedStudy && linkedStudy.itemId !== itemId) {
+    if (linkedStudy && linkedStudy.itemId !== itemId && !this.demoMode) {
       throw new BadRequestException('This DICOM study is already linked to another order. The PACS copy was not deleted.');
     }
 
@@ -142,9 +171,17 @@ export class ImagingService {
     if (item.status === 'CANCELLED') throw new BadRequestException('This test was cancelled');
     if (item.status === 'COMPLETED') throw new BadRequestException('This imaging test is already completed.');
 
-    const pacsStudy = await this.pacsClient.getStudy(orthancStudyId);
-    const studyUid = pacsStudy.MainDicomTags?.StudyInstanceUID;
+    let pacsStudy = await this.pacsClient.getStudy(orthancStudyId);
+    let studyUid = pacsStudy.MainDicomTags?.StudyInstanceUID;
     if (!studyUid) throw new BadRequestException('PACS study metadata is missing StudyInstanceUID.');
+
+    // Demo mode: files already used by another order get a fresh copy with new UIDs for this order.
+    const usedElsewhere = await this.prisma.imagingStudy.findUnique({ where: { dicomStudyUid: studyUid } });
+    if (this.demoMode && usedElsewhere && usedElsewhere.itemId !== itemId && !item.imagingStudy) {
+      orthancStudyId = await this.pacsClient.copyStudyWithNewUids(orthancStudyId);
+      pacsStudy = await this.pacsClient.getStudy(orthancStudyId);
+      studyUid = pacsStudy.MainDicomTags?.StudyInstanceUID;
+    }
 
     if (item.imagingStudy && item.imagingStudy.dicomStudyUid !== studyUid) {
       throw new BadRequestException('The uploaded DICOM study does not match the study already linked to this order.');

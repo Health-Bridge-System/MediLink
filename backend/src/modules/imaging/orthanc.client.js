@@ -63,6 +63,29 @@ export class OrthancClient {
     return this.request(`/studies/${encodeURIComponent(orthancStudyId)}`);
   }
 
+  // Deletes a study from the PACS. Returns false when Orthanc does not have it.
+  async deleteStudy(orthancStudyId) {
+    try {
+      await this.request(`/studies/${encodeURIComponent(orthancStudyId)}`, { method: 'DELETE' });
+      return true;
+    } catch (error) {
+      if (/HTTP 404/.test(error.message)) return false;
+      throw error;
+    }
+  }
+
+  // Makes a copy of a study with new Study/Series/SOP Instance UIDs (Orthanc regenerates them).
+  async copyStudyWithNewUids(orthancStudyId) {
+    const copy = await this.request(`/studies/${encodeURIComponent(orthancStudyId)}/modify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ Replace: {}, KeepSource: true, Force: true }),
+      signal: AbortSignal.timeout(300_000),
+    });
+    if (!copy?.ID) throw new Error('Orthanc did not return the copied study.');
+    return copy.ID;
+  }
+
   getSeries(orthancSeriesId) {
     return this.request(`/series/${encodeURIComponent(orthancSeriesId)}`);
   }

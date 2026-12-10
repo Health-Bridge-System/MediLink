@@ -113,4 +113,16 @@ test('a chest CT goes from upload to guideline-based CDSS findings', async (t) =
   const patient = await api.tokenFor('aya.mahmoud');
   const blocked = await fetch(`${api.base}/imaging/series/${seriesId}/volume`, { headers: { Authorization: `Bearer ${patient}` } });
   assert.equal(blocked.status, 403);
+
+  // Only an administrator can remove a study; the order then reopens for a new upload.
+  const notAllowed = await api.request('DELETE', `/imaging/studies/${study.body.id}`, { token: radiologist });
+  assert.equal(notAllowed.status, 403);
+  const admin = await api.tokenFor('admin');
+  const removedStudy = await api.request('DELETE', `/imaging/studies/${study.body.id}`, { token: admin });
+  assert.equal(removedStudy.status, 200);
+  assert.equal(removedStudy.body.pacs, 'deleted from the PACS');
+  const gone = await api.request('GET', `/imaging/studies/${study.body.id}`, { token: admin });
+  assert.equal(gone.status, 404);
+  const reopened = await api.request('GET', `/orders/${order.body.id}`, { token: admin });
+  assert.equal(reopened.body.items[0].status, 'ORDERED');
 });

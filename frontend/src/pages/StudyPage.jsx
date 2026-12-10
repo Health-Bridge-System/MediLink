@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import CdssResultCard from '../components/CdssResultCard.jsx';
 import MedilinkViewer from '@imaging/viewer/MedilinkViewer.jsx';
 import ReportEditor from '../components/ReportEditor.jsx';
 import Icon from '../components/ui/Icon.jsx';
 import LoadState from '../components/ui/LoadState.jsx';
+import Modal from '../components/ui/Modal.jsx';
 import StatusBadge from '../components/ui/StatusBadge.jsx';
 import { useApi } from '../hooks/useApi.js';
 import { useEntrance } from '../hooks/useMotion.js';
@@ -19,6 +20,8 @@ export default function StudyPage() {
   const toast = useToast();
   const { data: study, error, loading, reload } = useApi(`/imaging/studies/${id}`);
   const [busy, setBusy] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const navigate = useNavigate();
   const scope = useEntrance([Boolean(study)]);
 
   const run = async (fn, success) => {
@@ -31,6 +34,19 @@ export default function StudyPage() {
       toast.error('Something went wrong', err.message);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const removeStudy = async () => {
+    setBusy(true);
+    try {
+      const removed = await api.del(`/imaging/studies/${study.id}`);
+      toast.success('Study removed', `Images ${removed.pacs}. The order is open for a new upload.`);
+      navigate('/worklist/imaging');
+    } catch (err) {
+      toast.error('Could not remove the study', err.message);
+      setBusy(false);
+      setConfirmRemove(false);
     }
   };
 
@@ -58,6 +74,11 @@ export default function StudyPage() {
               <div className="row">
                 <StatusBadge value={study.item.order.priority} dot={false} />
                 <StatusBadge value={study.item.status} />
+                {is('ADMIN') && study.report?.status !== 'FINAL' && (
+                  <button className="btn btn-danger btn-sm" onClick={() => setConfirmRemove(true)} disabled={busy}>
+                    <Icon name="x" size={14} /> Remove study
+                  </button>
+                )}
               </div>
             </div>
 
@@ -122,6 +143,30 @@ export default function StudyPage() {
           </div>
         )}
       </LoadState>
+      {confirmRemove && study && (
+        <Modal
+          title="Remove this study?"
+          onClose={() => !busy && setConfirmRemove(false)}
+          footer={
+            <>
+              <button className="btn btn-ghost" onClick={() => setConfirmRemove(false)} disabled={busy}>
+                Cancel
+              </button>
+              <button className="btn btn-danger" onClick={removeStudy} disabled={busy}>
+                {busy ? <span className="spinner" /> : 'Remove study'}
+              </button>
+            </>
+          }
+        >
+          <p>
+            <b>{study.item.service.name}</b> for <b>{patient.fullName}</b> (study #{study.id}) will be deleted from MediLink and its
+            images from the PACS, together with its CDSS results, draft report and annotations.
+          </p>
+          <p className="small muted" style={{ marginTop: 10 }}>
+            The order stays and returns to the imaging worklist, so the correct DICOM files can be uploaded. This cannot be undone.
+          </p>
+        </Modal>
+      )}
     </div>
   );
 }

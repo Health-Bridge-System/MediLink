@@ -39,6 +39,12 @@ export class ImagingController {
     res.send(body);
   };
 
+  removeStudy = async (req, res) => {
+    const removed = await this.imagingService.removeStudy(req.validated.params.id);
+    audit(this.events, req, 'DELETE', 'imaging_study', removed.id);
+    res.json(removed);
+  };
+
   removeAnnotation = async (req, res) => {
     await this.imagingService.removeAnnotation(req.user, req.validated.params.id);
     audit(this.events, req, 'DELETE', 'annotation', req.validated.params.id);

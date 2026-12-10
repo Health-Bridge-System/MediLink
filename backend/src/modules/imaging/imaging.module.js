@@ -21,6 +21,7 @@ export default defineModule({
       events: c.resolve('events'),
       pacsClient: c.resolve('orthancClient'),
       cdssUrl: c.resolve('config').CDSS_URL,
+      demoMode: c.resolve('config').DEMO_MODE,
     }),
   },
   routes: (r, c) => {
@@ -33,6 +34,7 @@ export default defineModule({
     r.post('/orders/:itemId/finalize', Roles('RADIOLOGIST'), validate({ params: itemIdParam, body: finalizeStudyDto }), controller.finalizeUpload);
     r.post('/studies/:id/analyze', Roles('RADIOLOGIST', 'DOCTOR'), validate({ params: idParam }), controller.reanalyze);
     r.put('/studies/:id/report', Roles('RADIOLOGIST'), validate({ params: idParam, body: upsertReportDto }), controller.upsertReport);
+    r.delete('/studies/:id', Roles('ADMIN'), validate({ params: idParam }), controller.removeStudy);
     r.get('/series/:id/volume', validate({ params: idParam }), controller.volume);
     r.delete('/annotations/:id', Roles('RADIOLOGIST', 'DOCTOR'), validate({ params: idParam }), controller.removeAnnotation);
     r.post('/series/:id/annotations', Roles('RADIOLOGIST', 'DOCTOR'), validate({ params: idParam, body: createAnnotationDto }), controller.addAnnotation);
