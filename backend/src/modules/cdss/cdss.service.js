@@ -50,6 +50,8 @@ export class CdssService {
           kind: out.kind,
           summary: out.summary,
           checks: out.checks,
+          findings: out.findings,
+          nodules: out.nodules,
           instanceCount: out.instanceCount,
           seriesCount: out.seriesCount,
           modalityCounts: out.modalityCounts,

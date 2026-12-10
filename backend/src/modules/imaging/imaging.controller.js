@@ -28,8 +28,21 @@ export class ImagingController {
     this.events = events;
   }
 
-  findAll = async (_req, res) => {
-    res.json(await this.imagingService.findAll());
+  findAll = async (req, res) => {
+    res.json(await this.imagingService.findAll(req.validated.query));
+  };
+
+  // Streams one series as raw int16 Hounsfield units for the MediLink viewer.
+  volume = async (req, res) => {
+    const { meta, body } = await this.imagingService.volume(req.user, req.validated.params.id);
+    res.set({ 'Content-Type': 'application/octet-stream', 'X-Volume-Meta': JSON.stringify(meta), 'Cache-Control': 'private, max-age=300' });
+    res.send(body);
+  };
+
+  removeAnnotation = async (req, res) => {
+    await this.imagingService.removeAnnotation(req.user, req.validated.params.id);
+    audit(this.events, req, 'DELETE', 'annotation', req.validated.params.id);
+    res.status(204).end();
   };
 
   findOne = async (req, res) => {

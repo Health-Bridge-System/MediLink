@@ -32,7 +32,7 @@ export async function startServer() {
     await new Promise((resolve) => server.close(resolve));
   }
 
-  return { request, tokenFor, stop };
+  return { base, request, tokenFor, stop };
 }
 
 export { disconnectPrisma };

@@ -4,21 +4,27 @@ import zipfile
 from collections import Counter
 from typing import Any
 
+import json
+from collections import OrderedDict
+
 import numpy as np
 import pydicom
 import requests
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel, Field
+
+from ct_analysis import analyze_chest_ct, build_volume
 
 ORTHANC_URL = os.getenv("ORTHANC_URL", "http://orthanc:8042").rstrip("/")
 TIMEOUT = int(os.getenv("REQUEST_TIMEOUT_SECONDS", "120"))
 
 app = FastAPI(
     title="MediLink Imaging CDSS",
-    version="1.0.0",
+    version="2.0.0",
     description=(
-        "Explainable DICOM metadata and image-quality checks. "
-        "This service does not diagnose disease or replace a radiologist."
+        "Explainable DICOM quality checks and guideline-based chest CT analysis "
+        "(emphysema index and Fleischner 2017 nodule follow-up). "
+        "Decision support only: it does not replace a radiologist."
     ),
 )
 
@@ -41,7 +47,21 @@ def add_check(checks: list[dict[str, Any]], code: str, severity: str,
     })
 
 
+_CACHE: "OrderedDict[str, list]" = OrderedDict()
+
+
 def load_study_datasets(study_uid: str):
+    if study_uid in _CACHE:
+        _CACHE.move_to_end(study_uid)
+        return _CACHE[study_uid]
+    datasets = _fetch_study_datasets(study_uid)
+    _CACHE[study_uid] = datasets
+    while len(_CACHE) > 4:
+        _CACHE.popitem(last=False)
+    return datasets
+
+
+def _fetch_study_datasets(study_uid: str):
     try:
         found = requests.post(
             f"{ORTHANC_URL}/tools/find",
@@ -302,11 +322,22 @@ def health():
         }
 
 
+def largest_series(datasets: list[Any], series_uid: str | None = None) -> list[Any]:
+    groups: dict[str, list[Any]] = {}
+    for ds in datasets:
+        groups.setdefault(str(getattr(ds, "SeriesInstanceUID", "")), []).append(ds)
+    if series_uid:
+        if series_uid not in groups:
+            raise HTTPException(status_code=404, detail="Series not found in this study.")
+        return groups[series_uid]
+    return max(groups.values(), key=len)
+
+
 @app.post("/analyze")
 def analyze(request: AnalyzeRequest):
     datasets = load_study_datasets(request.dicom_study_uid)
     result = quality_report(datasets, request.modality, request.expected_patient_id)
-    return {
+    response = {
         "model": "MediLink-DICOM-QC-Rules-v1",
         "prediction": result["prediction"],
         "confidence": result["confidence"],
@@ -315,9 +346,88 @@ def analyze(request: AnalyzeRequest):
         "kind": result["kind"],
         "summary": result["summary"],
         "checks": result["checks"],
+        "findings": [],
+        "nodules": [],
         "instance_count": result["instance_count"],
         "series_count": result["series_count"],
         "modality_counts": result["modality_counts"],
         "is_diagnostic": result["is_diagnostic"],
         "limitations": result["limitations"],
     }
+
+    modality = next(iter(result["modality_counts"]), request.modality)
+    if modality != "CT":
+        response["limitations"] = response["limitations"] + [
+            f"Guideline-based image analysis is implemented for chest CT; {modality or 'this'} studies receive quality checks only.",
+        ]
+        return response
+
+    try:
+        volume, spacing, _ = build_volume(largest_series(datasets))
+        chest = analyze_chest_ct(volume, spacing) if volume.shape[0] >= 5 else None
+    except Exception as exc:  # keep the quality report even if the volume cannot be built
+        response["limitations"] = response["limitations"] + [f"Volume analysis skipped: {exc}"]
+        return response
+
+    if chest is None:
+        response["limitations"] = response["limitations"] + [
+            "No lung fields were found, so the chest CT rules were not applied.",
+        ]
+        return response
+
+    warnings = sum(1 for f in chest["findings"] if f["severity"] == "WARNING")
+    response.update({
+        "model": "MediLink-ChestCT-Guidelines-v1",
+        "kind": "chest_ct_guidelines",
+        "prediction": chest["prediction"],
+        "scores": chest["scores"],
+        "findings": chest["findings"],
+        "nodules": chest["nodules"],
+        "summary": (
+            f"Chest CT analysed with published rules: {warnings} finding(s) need attention. "
+            "Review each finding on the images before reporting."
+            if warnings else
+            "Chest CT analysed with published rules: no emphysema pattern and no nodule of 6 mm or more."
+        ),
+        "limitations": [
+            "Emphysema index uses the LAA%-950 threshold of 5%; it assumes an inspiratory, non-contrast CT.",
+            "Nodule candidates are found by density and shape; vessels, scars or atelectasis can be mistaken for nodules.",
+            "Fleischner 2017 advice applies to incidental solid nodules in adults 35+ without known cancer.",
+            "Decision support only: a radiologist must confirm every finding and issue the report.",
+        ],
+    })
+    return response
+
+
+@app.get("/volume")
+def volume(study_uid: str, series_uid: str | None = None, max_size: int = 256):
+    """Return one series as an int16 Hounsfield volume for the MediLink viewer.
+
+    Body: raw little-endian int16 voxels in [z, y, x] order.
+    Header X-Volume-Meta: JSON with shape, spacing (mm) and series details.
+    """
+    datasets = load_study_datasets(study_uid)
+    series = largest_series(datasets, series_uid)
+    try:
+        vol, spacing, slices = build_volume(series)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    step = max(1, int(np.ceil(max(vol.shape[1], vol.shape[2]) / max(64, min(max_size, 512)))))
+    if step > 1:
+        vol = vol[:, ::step, ::step]
+        spacing = (spacing[0], spacing[1] * step, spacing[2] * step)
+
+    first = slices[0]
+    meta = {
+        "shape": list(vol.shape),
+        "spacing": [round(v, 4) for v in spacing],
+        "series_uid": str(getattr(first, "SeriesInstanceUID", "")),
+        "modality": str(getattr(first, "Modality", "")),
+        "description": str(getattr(first, "SeriesDescription", "")),
+        "window": [float(np.atleast_1d(getattr(first, "WindowCenter", 40))[0]),
+                   float(np.atleast_1d(getattr(first, "WindowWidth", 400))[0])],
+    }
+    body = np.clip(np.rint(vol), -32768, 32767).astype("<i2").tobytes()
+    return Response(content=body, media_type="application/octet-stream",
+                    headers={"X-Volume-Meta": json.dumps(meta), "Access-Control-Expose-Headers": "X-Volume-Meta"})

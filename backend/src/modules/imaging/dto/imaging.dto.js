@@ -2,6 +2,8 @@ import { z } from 'zod';
 
 export const itemIdParam = z.object({ itemId: z.coerce.number().int().positive() });
 
+export const queryStudiesDto = z.object({ patientId: z.coerce.number().int().positive().optional() });
+
 export const finalizeStudyDto = z.object({
   orthancStudyId: z.string().trim().min(1).max(128),
 });
@@ -25,7 +27,9 @@ export const createAnnotationDto = z.object({
   geometry: z.object({
     points: z.array(point).min(1).max(50),
     value: z.number().optional(),
-    unit: z.enum(['mm', 'deg', 'mm2', 'HU']).optional(),
+    slice: z.number().int().min(0).optional(),
+    plane: z.enum(['axial', 'coronal', 'sagittal']).optional(),
+    unit: z.enum(['mm', 'deg', 'mm2', 'HU', 'cm2']).optional(),
   }),
   note: z.string().trim().max(1000).optional(),
 });

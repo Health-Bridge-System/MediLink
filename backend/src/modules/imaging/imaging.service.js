@@ -1,6 +1,7 @@
-import { BadRequestException, NotFoundException } from '../../common/exceptions/http.exception.js';
+import { BadRequestException, ForbiddenException, NotFoundException } from '../../common/exceptions/http.exception.js';
 import { assertPatientAccess } from '../../common/guards/roles.guard.js';
 import { EVENTS } from '../../core/events.js';
+import { fetchVolume } from '../cdss/cdss.client.js';
 
 const staffName = { select: { id: true, fullName: true } };
 
@@ -31,14 +32,37 @@ function dicomPerformedAt(tags = {}) {
 }
 
 export class ImagingService {
-  constructor({ prisma, events, pacsClient }) {
+  constructor({ prisma, events, pacsClient, cdssUrl }) {
     this.prisma = prisma;
+    this.cdssUrl = cdssUrl;
     this.events = events;
     this.pacsClient = pacsClient;
   }
 
-  findAll() {
-    return this.prisma.imagingStudy.findMany({ orderBy: { createdAt: 'desc' }, take: 100, include: studyInclude });
+  findAll({ patientId } = {}) {
+    return this.prisma.imagingStudy.findMany({
+      where: patientId ? { item: { order: { patientId } } } : {},
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+      include: studyInclude,
+    });
+  }
+
+  async volume(user, seriesId) {
+    const series = await this.prisma.imagingSeries.findUnique({ where: { id: seriesId }, include: { study: true } });
+    if (!series) throw new NotFoundException('Series not found');
+    await this.findOne(user, series.studyId); // applies the patient access check
+    if (!series.study.imagePath?.startsWith('orthanc://')) {
+      throw new BadRequestException('This series has no DICOM images in the PACS.');
+    }
+    return fetchVolume({ studyUid: series.study.dicomStudyUid, seriesUid: series.seriesUid }, this.cdssUrl);
+  }
+
+  async removeAnnotation(user, id) {
+    const annotation = await this.prisma.annotation.findUnique({ where: { id } });
+    if (!annotation) throw new NotFoundException('Annotation not found');
+    if (annotation.staffId !== user.staffId) throw new ForbiddenException('Only the author can delete an annotation');
+    await this.prisma.annotation.delete({ where: { id } });
   }
 
   async pacsStatus() {
