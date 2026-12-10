@@ -47,9 +47,32 @@ async function request(method, path, body) {
   return data;
 }
 
+
+async function uploadDicom(path, file, expectedStudyUid) {
+  const headers = { Accept: 'application/json', 'Content-Type': 'application/dicom' };
+  const token = tokenStore.get();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (expectedStudyUid) headers['X-Expected-Study-UID'] = expectedStudyUid;
+
+  let res;
+  try {
+    res = await fetch(`/api${path}`, { method: 'POST', headers, body: file });
+  } catch {
+    throw new ApiError(0, 'Cannot reach the MediLink server. Is the backend running?');
+  }
+
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    if (res.status === 401 && token) onUnauthorized();
+    throw new ApiError(res.status, data?.message ?? `Upload failed (${res.status})`, data?.details);
+  }
+  return data;
+}
+
 export const api = {
   get: (path) => request('GET', path),
   post: (path, body) => request('POST', path, body ?? {}),
+  uploadDicom,
   put: (path, body) => request('PUT', path, body ?? {}),
   patch: (path, body) => request('PATCH', path, body ?? {}),
 };

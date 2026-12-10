@@ -1,5 +1,6 @@
-// Demo data for MediLink: fills all 22 ERD tables with three weeks of
-// realistic (fake) activity. Safe to re-run: it wipes the tables first.
+// Demo data for MediLink: fills the operational tables with three weeks of
+// fictional activity. Radiology orders stay open until real DICOM is uploaded
+// to Orthanc; the seed never creates placeholder studies or fake imaging AI.
 //
 //   npm run db:seed
 //
@@ -16,7 +17,6 @@ import * as hl7 from '../src/modules/hl7/hl7.builder.js';
 import { LAB_PANELS, computeFlag, rangeText } from '../src/common/reference/lab-panels.js';
 import { labResultRules } from '../src/modules/cdss/cdss.rules.js';
 import { paymentStatusFor } from '../src/modules/billing/payment-status.js';
-import { dicomUid } from '../src/modules/imaging/dicom-uid.js';
 
 const DEMO_PASSWORD = 'MediLink#2026';
 
@@ -95,37 +95,6 @@ const DIAGNOSES = [
   ['G43.909', 'Migraine, unspecified, not intractable'],
 ];
 
-const REPORTS = {
-  CR: [
-    ['Lungs are clear. No focal consolidation, effusion or pneumothorax. Cardiac silhouette normal in size.', 'No acute cardiopulmonary abnormality.'],
-    ['Patchy airspace opacity in the right lower zone with air bronchograms. No pleural effusion.', 'Right lower lobe pneumonia. Clinical correlation and follow-up film in 6 weeks.'],
-    ['Blunting of the left costophrenic angle. Lungs otherwise clear.', 'Small left pleural effusion.'],
-  ],
-  DX: [['Joint space narrowing of the medial compartment with marginal osteophytes. No fracture.', 'Moderate medial compartment osteoarthritis.']],
-  CT: [
-    ['No pulmonary nodules or masses. No lymphadenopathy. Mild dependent atelectasis.', 'No significant abnormality.'],
-    ['A 7 mm solid nodule in the right upper lobe. No lymphadenopathy.', 'Indeterminate 7 mm RUL nodule — follow-up CT in 6–12 months per Fleischner guidelines.'],
-  ],
-  MR: [['No intracranial mass, hemorrhage or infarct. Ventricles normal in size.', 'Normal MRI of the brain.'], ['Few small nonspecific T2/FLAIR white-matter hyperintensities.', 'Nonspecific white-matter changes, likely microvascular.']],
-  US: [['Liver is enlarged with diffusely increased echogenicity. Gallbladder normal.', 'Hepatomegaly with grade II fatty infiltration.'], ['Liver, gallbladder, pancreas, spleen and kidneys appear normal.', 'Normal abdominal ultrasound.']],
-};
-
-const SERIES_PLAN = {
-  CR: [{ bodyPart: 'CHEST', description: 'PA view', numInstances: 1 }, { bodyPart: 'CHEST', description: 'Lateral view', numInstances: 1 }],
-  DX: [{ bodyPart: 'KNEE', description: 'AP standing', numInstances: 1 }, { bodyPart: 'KNEE', description: 'Lateral', numInstances: 1 }],
-  CT: [{ bodyPart: 'CHEST', description: 'Axial 1.25 mm lung window', numInstances: 312 }, { bodyPart: 'CHEST', description: 'Axial 2.5 mm mediastinal', numInstances: 156 }],
-  MR: [{ bodyPart: 'HEAD', description: 'Axial T2', numInstances: 24 }, { bodyPart: 'HEAD', description: 'Axial FLAIR', numInstances: 24 }, { bodyPart: 'HEAD', description: 'Sagittal T1', numInstances: 20 }],
-  US: [{ bodyPart: 'ABDOMEN', description: 'Abdomen survey', numInstances: 38 }],
-};
-
-const CDSS_LABELS = {
-  CR: ['No finding', 'Pneumonia', 'Pleural effusion', 'Cardiomegaly'],
-  DX: ['No finding', 'Osteoarthritis'],
-  CT: ['No finding', 'Lung nodule', 'Consolidation'],
-  MR: ['No finding', 'White-matter hyperintensity'],
-  US: ['No finding', 'Fatty liver'],
-};
-
 function nationalId(birth, gender, i) {
   const century = birth.getFullYear() >= 2000 ? 3 : 2;
   const yymmdd = `${String(birth.getFullYear()).slice(2)}${String(birth.getMonth() + 1).padStart(2, '0')}${String(birth.getDate()).padStart(2, '0')}`;
@@ -187,7 +156,7 @@ async function wipe() {
 // Build one order and move it through its life cycle up to `stage`:
 //   'ordered' | 'in_progress' | 'awaiting_report' | 'draft_report' | 'completed'
 async function createOrder(ctx, { patient, doctor, services, at, priority = 'ROUTINE', stage = 'completed', diagnosis, labMode, reportPick, cdssPick, withAppointment = true }) {
-  const { labTechs, radiologists } = ctx;
+  const { labTechs } = ctx;
 
   let appointment = null;
   if (withAppointment) {
@@ -257,84 +226,11 @@ async function createOrder(ctx, { patient, doctor, services, at, priority = 'ROU
     }
 
     // ── imaging path ──
-    if (stage === 'ordered') {
-      allDone = false;
-      continue;
-    }
-    const modality = item.service.modality;
-    const radiologist = modality === 'MR' ? radiologists[1] : pick(radiologists);
-    const acquiredAt = pastOnly(hoursLater(at, between(0.1, 0.4)));
-    const studyUid = dicomUid();
-    const study = await prisma.imagingStudy.create({
-      data: {
-        itemId: item.id,
-        dicomStudyUid: studyUid,
-        imagePath: `orthanc://studies/${studyUid}`,
-        performedAt: acquiredAt,
-        createdAt: acquiredAt,
-        series: {
-          create: SERIES_PLAN[modality].map((s) => {
-            const seriesUid = dicomUid();
-            return { ...s, modality, seriesUid, storagePath: `orthanc://series/${seriesUid}` };
-          }),
-        },
-      },
-      include: { series: true },
-    });
-
-    const labels = CDSS_LABELS[modality];
-    const prediction = cdssPick ?? pick(labels);
-    const confidence = Number(between(0.62, 0.97).toFixed(4));
-    const rest = labels.filter((l) => l !== prediction);
-    const scores = { [prediction]: confidence, ...Object.fromEntries(rest.map((l) => [l, Number(((1 - confidence) / rest.length).toFixed(4))])) };
-    const reviewed = stage === 'completed';
-    await prisma.cdssResult.create({
-      data: {
-        studyId: study.id,
-        modelName: modality === 'MR' ? 'demo-stub/monai-brain' : 'demo-stub/txrv-densenet121',
-        prediction,
-        confidence,
-        details: { scores, stub: true },
-        reviewStatus: reviewed ? (chance(0.85) ? 'ACCEPTED' : 'REJECTED') : 'PENDING',
-        reviewedBy: reviewed ? radiologist.id : null,
-        createdAt: hoursLater(acquiredAt, 0.05),
-      },
-    });
-
-    if (chance(0.35) || reportPick !== undefined) {
-      await prisma.annotation.create({
-        data: {
-          seriesId: study.series[0].id,
-          instanceUid: dicomUid(),
-          staffId: radiologist.id,
-          type: modality === 'DX' ? 'ANGLE' : 'LENGTH',
-          geometry: modality === 'DX' ? { points: [{ x: 210, y: 140 }, { x: 256, y: 260 }, { x: 300, y: 150 }], value: 172, unit: 'deg' } : { points: [{ x: 180, y: 220 }, { x: 214, y: 236 }], value: Number(between(5, 24).toFixed(1)), unit: 'mm' },
-          note: pick(['Measured at the widest diameter', 'Compare with prior study', 'Region of interest', null]),
-          createdAt: hoursLater(acquiredAt, 1),
-        },
-      });
-    }
-
-    const [findings, impression] = reportPick !== undefined ? REPORTS[modality][reportPick] : pick(REPORTS[modality]);
-
-    if (stage === 'awaiting_report' || stage === 'in_progress') {
-      await prisma.orderItem.update({ where: { id: item.id }, data: { status: 'IN_PROGRESS', performedBy: radiologist.id } });
-      allDone = false;
-      continue;
-    }
-    if (stage === 'draft_report') {
-      await prisma.radiologyReport.create({ data: { studyId: study.id, radiologistId: radiologist.id, findings, impression, status: 'DRAFT', createdAt: doneAt } });
-      await prisma.orderItem.update({ where: { id: item.id }, data: { status: 'IN_PROGRESS', performedBy: radiologist.id } });
-      allDone = false;
-      continue;
-    }
-
-    const report = await prisma.radiologyReport.create({
-      data: { studyId: study.id, radiologistId: radiologist.id, findings, impression, status: 'FINAL', signedAt: doneAt, createdAt: doneAt },
-    });
-    await prisma.orderItem.update({ where: { id: item.id }, data: { status: 'COMPLETED', performedBy: radiologist.id, completedAt: doneAt } });
-    await logHl7('ORU^R01', (controlId) => hl7.buildOruR01({ order, patient, item, report, controlId, at: doneAt }), { at: doneAt, orderId: order.id, patientId: patient.id });
-    lastDone = doneAt > lastDone ? doneAt : lastDone;
+    // Phase 3 no longer seeds placeholder DICOM studies or fake AI predictions.
+    // Imaging orders remain on the worklist until a radiologist uploads real
+    // DICOM instances to the Orthanc PACS from the website.
+    allDone = false;
+    continue;
   }
 
   const items = await prisma.orderItem.findMany({ where: { orderId: order.id } });

@@ -4,5 +4,10 @@ dist/
 build/
 *.log
 .DS_Store
-# never commit real patient DICOM files
-imaging/samples/*.dcm
+# Never commit real patient DICOM files. Only the generated, non-clinical
+# software test phantom is intentionally tracked.
+*.dcm
+!sample-data/ct-phantom/*.dcm
+
+__pycache__/
+*.pyc

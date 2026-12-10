@@ -74,3 +74,12 @@ and none of these modules imports another.
 Guards (`JwtAuthGuard`, `Roles`), the Zod `validate()` pipe, the central error
 filter, HTTP exceptions, the `audit()` helper and lab reference ranges. These
 are infrastructure every module may import; they never import a module.
+
+
+## Phase 3: real DICOM, PACS and imaging CDSS
+
+The imaging module now depends on an `OrthancClient` through dependency injection. A radiologist uploads raw DICOM instances through the authenticated MediLink API; the API forwards them to Orthanc's `/instances` endpoint. Once the upload batch is finalized, the service reads the Orthanc study and series metadata and persists the actual DICOM UIDs and instance counts in `imaging_study` and `imaging_series`.
+
+Orthanc provides the PACS storage and DICOMweb endpoints. OHIF is served in a separate container; its nginx configuration proxies `/dicom-web/` and `/wado` to Orthanc so the browser can load the original images without a cross-origin request. The React study page embeds OHIF rather than drawing generated pixels.
+
+The imaging CDSS listener calls the Python FastAPI service. Python retrieves the study archive from Orthanc and performs transparent technical checks on identifiers, patient-ID consistency, modality, pixel-data decoding, intensity range and dimensions. The result is saved in `cdss_result` and requires clinician review. These checks are quality-control support only, not automated disease diagnosis. The existing JavaScript lab rules remain responsible for abnormal/critical laboratory alerts and duplicate-order warnings.

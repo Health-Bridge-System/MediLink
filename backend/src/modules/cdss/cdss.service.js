@@ -36,9 +36,9 @@ export class CdssService {
     }
   }
 
-  // Runs the imaging model and stores its suggestion for clinician review.
-  async analyzeImaging({ study, modality }) {
-    const out = await analyzeStudy({ studyId: study.id, studyUid: study.dicomStudyUid, modality }, this.cdssUrl);
+  // Runs explainable technical checks on the real DICOM study in Orthanc.
+  async analyzeImaging({ study, modality, expectedPatientId }) {
+    const out = await analyzeStudy({ studyId: study.id, studyUid: study.dicomStudyUid, modality, expectedPatientId }, this.cdssUrl);
     return this.prisma.cdssResult.create({
       data: {
         studyId: study.id,
@@ -46,7 +46,18 @@ export class CdssService {
         prediction: out.prediction,
         confidence: out.confidence,
         heatmapPath: out.heatmapPath,
-        details: { scores: out.scores, stub: out.stub },
+        details: {
+          kind: out.kind,
+          summary: out.summary,
+          checks: out.checks,
+          instanceCount: out.instanceCount,
+          seriesCount: out.seriesCount,
+          modalityCounts: out.modalityCounts,
+          isDiagnostic: out.isDiagnostic,
+          limitations: out.limitations,
+          scores: out.scores,
+          stub: false,
+        },
       },
     });
   }

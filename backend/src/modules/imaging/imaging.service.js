@@ -1,7 +1,6 @@
 import { BadRequestException, NotFoundException } from '../../common/exceptions/http.exception.js';
 import { assertPatientAccess } from '../../common/guards/roles.guard.js';
 import { EVENTS } from '../../core/events.js';
-import { dicomUid } from './dicom-uid.js';
 
 const staffName = { select: { id: true, fullName: true } };
 
@@ -17,14 +16,38 @@ const studyInclude = {
   },
 };
 
+function dicomPerformedAt(tags = {}) {
+  const date = String(tags.StudyDate ?? '');
+  const time = String(tags.StudyTime ?? '000000');
+  if (!/^\d{8}$/.test(date)) return new Date();
+  const year = Number(date.slice(0, 4));
+  const month = Number(date.slice(4, 6)) - 1;
+  const day = Number(date.slice(6, 8));
+  const digits = time.split('.')[0].padEnd(6, '0');
+  const hour = Number(digits.slice(0, 2));
+  const minute = Number(digits.slice(2, 4));
+  const second = Number(digits.slice(4, 6));
+  return new Date(Date.UTC(year, month, day, hour, minute, second));
+}
+
 export class ImagingService {
-  constructor({ prisma, events }) {
+  constructor({ prisma, events, pacsClient }) {
     this.prisma = prisma;
     this.events = events;
+    this.pacsClient = pacsClient;
   }
 
   findAll() {
     return this.prisma.imagingStudy.findMany({ orderBy: { createdAt: 'desc' }, take: 100, include: studyInclude });
+  }
+
+  async pacsStatus() {
+    try {
+      const system = await this.pacsClient.getSystem();
+      return { connected: true, name: system.Name ?? 'Orthanc', version: system.Version ?? 'unknown' };
+    } catch (error) {
+      return { connected: false, message: error.message };
+    }
   }
 
   async findOne(user, id) {
@@ -38,51 +61,147 @@ export class ImagingService {
     return study;
   }
 
-  async create(user, { itemId, performedAt, series }) {
-    const item = await this.prisma.orderItem.findUnique({ where: { id: itemId }, include: { service: true, imagingStudy: true } });
+  // Receives one real DICOM file and stores it in Orthanc. The database link
+  // is created only after all selected instances have been uploaded/finalized.
+  async uploadInstance(user, itemId, buffer, expectedStudyUid = null) {
+    const item = await this.prisma.orderItem.findUnique({
+      where: { id: itemId },
+      include: { service: true, imagingStudy: true },
+    });
     if (!item) throw new NotFoundException('Order item not found');
     if (item.service.type !== 'RADIOLOGY') throw new BadRequestException('This is not an imaging test');
-    if (item.imagingStudy) throw new BadRequestException(`Study #${item.imagingStudy.id} already exists for this test`);
     if (item.status === 'CANCELLED') throw new BadRequestException('This test was cancelled');
+    if (item.status === 'COMPLETED') throw new BadRequestException('This imaging test is already completed.');
 
-    const studyUid = dicomUid();
-    const modality = item.service.modality ?? 'CR';
+    const uploaded = await this.pacsClient.uploadInstance(buffer);
+    const pacsStudy = await this.pacsClient.getStudy(uploaded.orthancStudyId);
+    const studyUid = pacsStudy.MainDicomTags?.StudyInstanceUID;
+    if (!studyUid) throw new BadRequestException('The uploaded DICOM file has no StudyInstanceUID.');
 
-    const study = await this.prisma.$transaction(async (tx) => {
-      const created = await tx.imagingStudy.create({
-        data: {
-          itemId,
-          dicomStudyUid: studyUid,
-          imagePath: `orthanc://studies/${studyUid}`,
-          performedAt: performedAt ?? new Date(),
-          series: {
-            create: series.map((s) => {
-              const seriesUid = dicomUid();
-              return {
-                seriesUid,
-                modality: s.modality ?? modality,
-                bodyPart: s.bodyPart,
-                description: s.description,
-                numInstances: s.numInstances,
-                storagePath: `orthanc://series/${seriesUid}`,
-              };
-            }),
-          },
-        },
+    if (expectedStudyUid && expectedStudyUid !== studyUid) {
+      throw new BadRequestException('The selected files contain more than one DICOM study. Upload one study at a time. The rejected file remains stored in PACS but is not linked to this order.');
+    }
+    if (item.imagingStudy && item.imagingStudy.dicomStudyUid !== studyUid) {
+      throw new BadRequestException('This order already has a different DICOM study. Upload all instances from the same study.');
+    }
+
+    const linkedStudy = await this.prisma.imagingStudy.findUnique({ where: { dicomStudyUid: studyUid } });
+    if (linkedStudy && linkedStudy.itemId !== itemId) {
+      throw new BadRequestException('This DICOM study is already linked to another order. The PACS copy was not deleted.');
+    }
+
+    return {
+      ...uploaded,
+      dicomStudyUid: studyUid,
+      studyDescription: pacsStudy.MainDicomTags?.StudyDescription ?? '',
+    };
+  }
+
+  async finalizeUpload(user, itemId, orthancStudyId) {
+    const item = await this.prisma.orderItem.findUnique({
+      where: { id: itemId },
+      include: {
+        service: true,
+        imagingStudy: true,
+        order: { include: { patient: { select: { nationalId: true } } } },
+      },
+    });
+    if (!item) throw new NotFoundException('Order item not found');
+    if (item.service.type !== 'RADIOLOGY') throw new BadRequestException('This is not an imaging test');
+    if (item.status === 'CANCELLED') throw new BadRequestException('This test was cancelled');
+    if (item.status === 'COMPLETED') throw new BadRequestException('This imaging test is already completed.');
+
+    const pacsStudy = await this.pacsClient.getStudy(orthancStudyId);
+    const studyUid = pacsStudy.MainDicomTags?.StudyInstanceUID;
+    if (!studyUid) throw new BadRequestException('PACS study metadata is missing StudyInstanceUID.');
+
+    if (item.imagingStudy && item.imagingStudy.dicomStudyUid !== studyUid) {
+      throw new BadRequestException('The uploaded DICOM study does not match the study already linked to this order.');
+    }
+    const linkedStudy = await this.prisma.imagingStudy.findUnique({ where: { dicomStudyUid: studyUid } });
+    if (linkedStudy && linkedStudy.itemId !== itemId) {
+      throw new BadRequestException('This DICOM study is already linked to another order.');
+    }
+
+    const seriesIds = pacsStudy.Series ?? [];
+    if (!seriesIds.length) throw new BadRequestException('PACS has no DICOM series for this study.');
+
+    const seriesData = await Promise.all(seriesIds.map(async (orthancSeriesId) => {
+      const series = await this.pacsClient.getSeries(orthancSeriesId);
+      const tags = series.MainDicomTags ?? {};
+      const seriesUid = tags.SeriesInstanceUID;
+      if (!seriesUid) throw new BadRequestException('A DICOM series is missing SeriesInstanceUID.');
+      return {
+        seriesUid,
+        modality: tags.Modality ?? item.service.modality ?? 'OT',
+        bodyPart: tags.BodyPartExamined ?? null,
+        description: tags.SeriesDescription ?? `Series ${tags.SeriesNumber ?? ''}`.trim(),
+        numInstances: Array.isArray(series.Instances) ? series.Instances.length : Number(tags.NumberOfSeriesRelatedInstances ?? 1),
+        storagePath: `orthanc://series/${orthancSeriesId}`,
+      };
+    }));
+
+    const saved = await this.prisma.$transaction(async (tx) => {
+      const study = item.imagingStudy
+        ? await tx.imagingStudy.update({
+            where: { id: item.imagingStudy.id },
+            data: {
+              imagePath: `orthanc://studies/${orthancStudyId}`,
+              performedAt: dicomPerformedAt(pacsStudy.MainDicomTags),
+            },
+          })
+        : await tx.imagingStudy.create({
+            data: {
+              itemId,
+              dicomStudyUid: studyUid,
+              imagePath: `orthanc://studies/${orthancStudyId}`,
+              performedAt: dicomPerformedAt(pacsStudy.MainDicomTags),
+            },
+          });
+
+      for (const series of seriesData) {
+        const existingSeries = await tx.imagingSeries.findUnique({ where: { seriesUid: series.seriesUid } });
+        if (existingSeries && existingSeries.studyId !== study.id) {
+          throw new BadRequestException('A DICOM series UID is already linked to another study.');
+        }
+        await tx.imagingSeries.upsert({
+          where: { seriesUid: series.seriesUid },
+          create: { studyId: study.id, ...series },
+          update: { studyId: study.id, ...series },
+        });
+      }
+
+      await tx.orderItem.update({
+        where: { id: itemId },
+        data: { status: 'IN_PROGRESS', performedBy: item.performedBy ?? user.staffId },
       });
-      await tx.orderItem.update({ where: { id: itemId }, data: { status: 'IN_PROGRESS', performedBy: item.performedBy ?? user.staffId } });
-      return created;
+      return study;
     });
 
     await this.events.emit(EVENTS.ORDER_ITEM_CHANGED, { orderId: item.orderId });
-    // CDSS runs the imaging model on the stored study.
-    await this.events.emit(EVENTS.IMAGING_STUDY_STORED, { study, modality });
-    return this.findOne(user, study.id);
+    const fullStudy = await this.findOne(user, saved.id);
+    await this.events.emit(EVENTS.IMAGING_STUDY_STORED, {
+      study: fullStudy,
+      modality: item.service.modality ?? seriesData[0]?.modality ?? 'OT',
+      expectedPatientId: item.order.patient.nationalId,
+    });
+    return this.findOne(user, saved.id);
   }
 
   async reanalyze(user, id) {
     const study = await this.findOne(user, id);
-    await this.events.emit(EVENTS.IMAGING_STUDY_STORED, { study, modality: study.item.service.modality ?? 'CR' });
+    if (!study.imagePath?.startsWith('orthanc://studies/')) {
+      throw new BadRequestException('This record has no real PACS study. Upload DICOM instances first.');
+    }
+    const item = await this.prisma.orderItem.findUnique({
+      where: { id: study.itemId },
+      include: { order: { include: { patient: { select: { nationalId: true } } } } },
+    });
+    await this.events.emit(EVENTS.IMAGING_STUDY_STORED, {
+      study,
+      modality: study.item.service.modality ?? 'OT',
+      expectedPatientId: item?.order?.patient?.nationalId ?? null,
+    });
     return this.findOne(user, id);
   }
 

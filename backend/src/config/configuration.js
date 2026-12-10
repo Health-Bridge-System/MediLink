@@ -8,7 +8,10 @@ const envSchema = z.object({
   JWT_SECRET: z.string().min(16, 'JWT_SECRET must be at least 16 characters'),
   JWT_EXPIRES_IN: z.string().default('8h'),
   CORS_ORIGIN: z.string().default('http://localhost:5173'),
-  CDSS_URL: z.string().optional().default(''),
+  ORTHANC_URL: z.string().url().default('http://localhost:8042'),
+  ORTHANC_USERNAME: z.string().optional().default(''),
+  ORTHANC_PASSWORD: z.string().optional().default(''),
+  CDSS_URL: z.string().url().optional().default('http://localhost:8000'),
   DEMO_MODE: z
     .enum(['true', 'false'])
     .default('false')
