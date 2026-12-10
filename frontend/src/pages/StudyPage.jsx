@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import CdssResultCard from '../components/CdssResultCard.jsx';
 import DicomViewer from '@imaging/viewer/DicomViewer.jsx';
+import StudyImaging from '@imaging/viewer/v3/StudyImaging.jsx';
+import { dicomClient } from '../lib/dicomClient.js';
 import ReportEditor from '../components/ReportEditor.jsx';
 import Icon from '../components/ui/Icon.jsx';
 import LoadState from '../components/ui/LoadState.jsx';
