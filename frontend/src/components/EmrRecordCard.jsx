@@ -23,11 +23,11 @@ export default function EmrRecordCard({ patientId }) {
 
   const { data } = state;
   return (
-    <div className="card">
+    <div className="card emr-record-card">
       <div className="card-head">
         <div>
           <h3>Hospital EMR record</h3>
-          <div className="hint">Live HL7 v2.5.1 query to the EMR over MLLP: QRY^A19 (demographics), QRY^R02 (results), SQM^S25 (appointments).</div>
+          <div className="hint">Live HL7 v2.5.1 query to the EMR over MLLP with mutual TLS: QRY^A19 (demographics), QRY^R02 (results), SQM^S25 (appointments).</div>
         </div>
         <button className="btn btn-primary btn-sm" onClick={query} disabled={state.loading}>
           {state.loading ? <span className="spinner" /> : <Icon name="message" size={14} />} Query EMR

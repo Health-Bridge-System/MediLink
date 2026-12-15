@@ -70,7 +70,7 @@ export default function Hl7Page() {
     <div ref={scope}>
       <PageHead
         title="HL7 message log"
-        subtitle="Every HL7 v2.5.1 message exchanged with the hospital EMR over MLLP (TCP port 2575), with its acknowledgement."
+        subtitle="Every HL7 v2.5.1 message exchanged with the hospital EMR over MLLP with mutual TLS (port 2575), with its acknowledgement."
         actions={
           <div className="row" style={{ gap: 8 }}>
           <a className="btn btn-ghost btn-sm" href={EMR_CONSOLE} target="_blank" rel="noreferrer">

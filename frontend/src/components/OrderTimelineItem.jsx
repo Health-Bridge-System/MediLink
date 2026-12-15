@@ -74,7 +74,7 @@ export default function OrderTimelineItem({ order, showClinical }) {
                         <Badge tone="imaging">
                           <Icon name="brain" size={12} /> AI
                         </Badge>
-                        {c.prediction} · {Math.round(Number(c.confidence) * 100)}% <StatusBadge value={c.reviewStatus} />
+                        {c.prediction}{c.confidence != null && ` · ${Math.round(Number(c.confidence) * 100)}%`} <StatusBadge value={c.reviewStatus} />
                       </div>
                     ))}
                 </div>
