@@ -61,3 +61,25 @@ test('a doctor sees and updates only the appointments booked with them', async (
   const res = await api.request('PATCH', `/appointments/${other.id}/status`, { token: salma, body: { status: 'CANCELLED' } });
   assert.equal(res.status, 403);
 });
+
+test('a patient pays only their own invoices online and edits only their contact details', async () => {
+  const patient = await api.tokenFor('aya.mahmoud');
+  const me = await api.request('GET', '/auth/me', { token: patient });
+  const history = await api.request('GET', `/patients/${me.body.patientId}/history`, { token: patient });
+  const own = history.body.invoices[0];
+  assert.equal((await api.request('GET', `/invoices/${own.id}`, { token: patient })).status, 200);
+  assert.equal((await api.request('GET', '/invoices', { token: patient })).status, 403);
+
+  const admin = await api.tokenFor('admin');
+  const all = await api.request('GET', '/invoices?pageSize=50', { token: admin });
+  const other = all.body.items.find((i) => i.patientId !== me.body.patientId);
+  assert.equal((await api.request('GET', `/invoices/${other.id}`, { token: patient })).status, 403);
+  const cash = await api.request('POST', `/invoices/${own.id}/payments`, { token: patient, body: { amount: 1, method: 'CASH' } });
+  assert.equal(cash.status, 400);
+
+  const before = await api.request('GET', `/patients/${me.body.patientId}`, { token: patient });
+  const edited = await api.request('PATCH', `/patients/${me.body.patientId}`, { token: patient, body: { fullName: 'Someone Else', address: before.body.address ?? 'Cairo' } });
+  assert.equal(edited.status, 200);
+  assert.equal(edited.body.fullName, before.body.fullName);
+  assert.equal((await api.request('PATCH', `/patients/${other.patientId}`, { token: patient, body: { address: 'x' } })).status, 403);
+});

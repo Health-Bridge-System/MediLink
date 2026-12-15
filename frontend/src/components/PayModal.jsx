@@ -12,7 +12,8 @@ const METHODS = [
   ['INSURANCE', 'Insurance'],
 ];
 
-export default function PayModal({ invoice, onClose, onPaid }) {
+// online: a patient paying from the portal (card only, no card details are collected in this prototype).
+export default function PayModal({ invoice, onClose, onPaid, online = false }) {
   const toast = useToast();
   const balance = balanceOf(invoice);
   const [values, setValues] = useState({ amount: balance.toFixed(2), method: 'CARD' });
@@ -58,6 +59,9 @@ export default function PayModal({ invoice, onClose, onPaid }) {
         <Field label="Amount (EGP)" error={errors.amount}>
           <input className="input" inputMode="decimal" value={values.amount} onChange={(e) => setValues({ ...values, amount: e.target.value })} />
         </Field>
+        {online ? (
+          <div className="small muted">Online card payment. This prototype simulates the payment gateway, so no card details are entered.</div>
+        ) : (
         <Field label="Method" error={errors.method}>
           <div className="segmented">
             {METHODS.map(([v, l]) => (
@@ -67,6 +71,7 @@ export default function PayModal({ invoice, onClose, onPaid }) {
             ))}
           </div>
         </Field>
+        )}
       </div>
     </Modal>
   );

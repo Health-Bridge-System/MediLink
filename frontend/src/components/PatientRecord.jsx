@@ -2,7 +2,10 @@ import { useState } from 'react';
 import Icon from './ui/Icon.jsx';
 import LoadState from './ui/LoadState.jsx';
 import StatusBadge from './ui/StatusBadge.jsx';
+import EditPatientModal from './EditPatientModal.jsx';
 import NewOrderModal from './NewOrderModal.jsx';
+import PayModal from './PayModal.jsx';
+import PrescriptionModal from './PrescriptionModal.jsx';
 import OrderTimelineItem from './OrderTimelineItem.jsx';
 import { useApi } from '../hooks/useApi.js';
 import { useEntrance } from '../hooks/useMotion.js';
@@ -22,6 +25,9 @@ export default function PatientRecord({ patientId }) {
   const { data, error, loading, reload } = useApi(`/patients/${patientId}/history`);
   const [tab, setTab] = useState('timeline');
   const [ordering, setOrdering] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [prescribing, setPrescribing] = useState(false);
+  const [paying, setPaying] = useState(null);
   const scope = useEntrance([Boolean(data), tab]);
   const clinical = user.role !== 'PATIENT';
 
@@ -52,12 +58,20 @@ export default function PatientRecord({ patientId }) {
                     </div>
                   </div>
                 </div>
-                {is('DOCTOR') && (
-                  <button className="btn btn-primary" onClick={() => setOrdering(true)}>
-                    <Icon name="plus" size={16} />
-                    New order
-                  </button>
-                )}
+                <div className="row" style={{ gap: 8 }}>
+                  {is('ADMIN', 'RECEPTIONIST', 'DOCTOR', 'PATIENT') && (
+                    <button className="btn btn-ghost" onClick={() => setEditing(true)}>
+                      <Icon name="user" size={16} />
+                      {is('PATIENT') ? 'My details' : 'Edit details'}
+                    </button>
+                  )}
+                  {is('DOCTOR') && (
+                    <button className="btn btn-primary" onClick={() => setOrdering(true)}>
+                      <Icon name="plus" size={16} />
+                      New order
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="row" style={{ gap: 8, marginTop: 14 }}>
                 {data.diagnoses.slice(0, 4).map((d) => (
@@ -115,6 +129,12 @@ export default function PatientRecord({ patientId }) {
             )}
 
             {tab === 'prescriptions' && (
+              <div className="stack">
+              {is('DOCTOR') && (
+                <button className="btn btn-primary btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => setPrescribing(true)}>
+                  <Icon name="plus" size={14} /> New prescription
+                </button>
+              )}
               <div className="grid grid-2">
                 {data.prescriptions.map((p) => (
                   <div key={p.id} className="card card-pad" data-animate>
@@ -140,10 +160,17 @@ export default function PatientRecord({ patientId }) {
                         </div>
                       ))}
                     </div>
-                    {p.notes && <div className="callout" style={{ marginTop: 8 }}>{p.notes}</div>}
+                    {p.notes && (
+                      <div className="callout" style={{ marginTop: 8, whiteSpace: 'pre-wrap' }}>
+                        <div>
+                          <b>Treatment plan:</b> {p.notes}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 ))}
                 {!data.prescriptions.length && <div className="muted">No prescriptions.</div>}
+              </div>
               </div>
             )}
 
@@ -184,6 +211,7 @@ export default function PatientRecord({ patientId }) {
                       <th>Total</th>
                       <th>Balance</th>
                       <th>Status</th>
+                      <th />
                     </tr>
                   </thead>
                   <tbody>
@@ -196,6 +224,13 @@ export default function PatientRecord({ patientId }) {
                         <td>
                           <StatusBadge value={i.paymentStatus} />
                         </td>
+                        <td style={{ textAlign: 'right' }}>
+                          {is('PATIENT') && balanceOf(i) > 0 && (
+                            <button className="btn btn-primary btn-sm" onClick={() => setPaying(i)}>
+                              Pay online
+                            </button>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -206,6 +241,38 @@ export default function PatientRecord({ patientId }) {
         )}
       </LoadState>
 
+      {editing && data && (
+        <EditPatientModal
+          patient={data.patient}
+          contactOnly={is('PATIENT')}
+          onClose={() => setEditing(false)}
+          onSaved={() => {
+            setEditing(false);
+            reload();
+          }}
+        />
+      )}
+      {prescribing && data && (
+        <PrescriptionModal
+          patient={data.patient}
+          onClose={() => setPrescribing(false)}
+          onSaved={() => {
+            setPrescribing(false);
+            reload();
+          }}
+        />
+      )}
+      {paying && (
+        <PayModal
+          invoice={paying}
+          online
+          onClose={() => setPaying(null)}
+          onPaid={() => {
+            setPaying(null);
+            reload();
+          }}
+        />
+      )}
       {ordering && (
         <NewOrderModal
           patient={data.patient}

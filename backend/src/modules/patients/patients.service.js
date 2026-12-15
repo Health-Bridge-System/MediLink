@@ -99,6 +99,11 @@ export class PatientsService {
 
   async update(user, id, data) {
     await this.findOne(user, id);
+    // Patients may change their contact details; identity fields are corrected by staff.
+    if (user.role === 'PATIENT') {
+      const { phone, email, address } = data;
+      data = { phone, email, address };
+    }
     return this.prisma.patient.update({ where: { id }, data });
   }
 }

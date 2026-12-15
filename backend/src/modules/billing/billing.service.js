@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client';
-import { BadRequestException, NotFoundException } from '../../common/exceptions/http.exception.js';
+import { BadRequestException, ForbiddenException, NotFoundException } from '../../common/exceptions/http.exception.js';
 import { paymentStatusFor } from './payment-status.js';
 
 const invoiceInclude = {
@@ -49,14 +49,17 @@ export class BillingService {
     return { items, total, page, pageSize };
   }
 
-  async findOne(id) {
+  async findOne(id, user = null) {
     const invoice = await this.prisma.invoice.findUnique({ where: { id }, include: invoiceInclude });
     if (!invoice) throw new NotFoundException('Invoice not found');
+    if (user?.role === 'PATIENT' && invoice.patientId !== user.patientId) throw new ForbiddenException('This invoice belongs to another patient');
     return invoice;
   }
 
-  async pay(id, { amount, method }) {
-    const invoice = await this.findOne(id);
+  async pay(id, { amount, method }, user = null) {
+    const invoice = await this.findOne(id, user);
+    // Patients pay online, which is a card payment; cash and insurance are recorded at the front desk.
+    if (user?.role === 'PATIENT' && method !== 'CARD') throw new BadRequestException('Online payments are card payments');
     const paid = invoice.payments.reduce((s, p) => s.add(p.amount), new Prisma.Decimal(0));
     const balance = new Prisma.Decimal(invoice.total).sub(paid);
     if (balance.lte(0)) throw new BadRequestException('This invoice is already fully paid');
