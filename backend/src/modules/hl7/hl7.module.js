@@ -11,7 +11,10 @@ export default defineModule({
   name: 'hl7',
   path: '/hl7',
   providers: {
-    hl7Service: (c) => new Hl7Service({ prisma: c.resolve('prisma') }),
+    hl7Service: (c) => {
+      const config = c.resolve('config');
+      return new Hl7Service({ prisma: c.resolve('prisma'), transport: config.HL7_TRANSPORT, emrHost: config.EMR_HL7_HOST, emrPort: config.EMR_HL7_PORT });
+    },
   },
   // HL7 reacts to clinical events; no other module calls it directly.
   listeners: (events, c) => {
@@ -27,5 +30,9 @@ export default defineModule({
     r.use(JwtAuthGuard, Roles('ADMIN', 'DOCTOR'));
     r.get('/messages', validate({ query: queryHl7Dto }), controller.findAll);
     r.get('/messages/:id', validate({ params: idParam }), controller.findOne);
+    r.post('/messages/:id/resend', Roles('ADMIN'), validate({ params: idParam }), controller.resend);
+    r.post('/resend-failed', Roles('ADMIN'), controller.resendFailed);
+    r.post('/replay', Roles('ADMIN'), controller.replay);
+    r.get('/emr/patients/:id', validate({ params: idParam }), controller.queryEmr);
   },
 });

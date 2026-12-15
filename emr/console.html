@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Hospital EMR · HL7 console</title>
+<style>
+  :root { --bg:#f4f6f8; --card:#fff; --ink:#17212b; --muted:#66727f; --line:#e2e7ec; --brand:#0f5c8c; --ok:#1d7f4e; --warn:#a8640b; --bad:#b3261e; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:#12303f; color:#fff; padding:14px 24px; display:flex; align-items:center; gap:16px; }
+  header h1 { font-size:17px; margin:0; font-weight:600; }
+  header .sub { color:#a9c0cc; font-size:13px; }
+  header .live { margin-left:auto; font-size:12px; color:#a9c0cc; }
+  main { padding:20px 24px; max-width:1300px; margin:auto; }
+  .stats { display:grid; grid-template-columns:repeat(5,1fr); gap:12px; margin-bottom:16px; }
+  .stat { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+  .stat b { display:block; font-size:22px; }
+  .stat span { color:var(--muted); font-size:12px; }
+  nav { display:flex; gap:4px; margin-bottom:12px; }
+  nav button { border:1px solid var(--line); background:var(--card); padding:7px 14px; border-radius:6px; cursor:pointer; font:inherit; }
+  nav button.on { background:var(--brand); color:#fff; border-color:var(--brand); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; overflow:auto; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:8px 12px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-size:12px; color:var(--muted); font-weight:600; background:#fafbfc; position:sticky; top:0; }
+  tr.click { cursor:pointer; } tr.click:hover { background:#f2f7fb; }
+  .tag { display:inline-block; padding:1px 7px; border-radius:10px; font-size:12px; font-weight:600; }
+  .AA { background:#e3f4ea; color:var(--ok);} .AE { background:#fdf0dc; color:var(--warn);} .AR { background:#fbe3e1; color:var(--bad);}
+  .flag-H,.flag-L { color:var(--warn); font-weight:600; } .flag-AA,.flag-HH,.flag-LL { color:var(--bad); font-weight:700; }
+  pre { margin:0; white-space:pre-wrap; word-break:break-all; font:12px/1.5 ui-monospace, Menlo, Consolas, monospace; background:#0f1b22; color:#d6e4ea; padding:12px; border-radius:6px; }
+  .detail { display:grid; grid-template-columns:1fr 1fr; gap:12px; padding:12px; background:#f7f9fb; }
+  .detail h4 { margin:0 0 6px; font-size:12px; color:var(--muted); }
+  .muted { color:var(--muted); } .empty { padding:30px; text-align:center; color:var(--muted); }
+  input { padding:7px 10px; border:1px solid var(--line); border-radius:6px; font:inherit; width:260px; margin-left:auto; }
+  .bar { display:flex; align-items:center; gap:8px; margin-bottom:12px; }
+</style>
+</head>
+<body>
+<header>
+  <div><h1>Hospital EMR</h1><div class="sub">HL7 v2.5.1 interface · MLLP port 2575 · records received from MediLink</div></div>
+  <div class="live" id="live">loading…</div>
+</header>
+<main>
+  <div class="stats" id="stats"></div>
+  <div class="bar">
+    <nav id="tabs"></nav>
+    <input id="search" placeholder="Filter by name, MRN, service…" />
+  </div>
+  <div class="card" id="view"></div>
+</main>
+<script>
+const TABS = { messages: 'HL7 message log', patients: 'Patients', appointments: 'Appointments', orders: 'Orders', results: 'Results' };
+let tab = 'messages', records = null, messages = [], open = null;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]));
+const when = (iso) => iso ? new Date(iso).toLocaleString() : '—';
+const name = (mrn) => { const p = records?.patients.find((x) => x.mrn === mrn); return p ? `${p.givenName} ${p.familyName}` : `MRN ${mrn}`; };
+
+async function load() {
+  try {
+    [records, messages] = await Promise.all([fetch('/api/records').then((r) => r.json()), fetch('/api/messages?limit=200').then((r) => r.json())]);
+    $('live').textContent = 'Live · updated ' + new Date().toLocaleTimeString();
+    render();
+  } catch { $('live').textContent = 'EMR not reachable'; }
+}
+
+function render() {
+  const s = [['Patients', records.patients.length], ['Appointments', records.appointments.length], ['Orders', records.orders.length], ['Results', records.results.length], ['Messages', messages.length]];
+  $('stats').innerHTML = s.map(([l, n]) => `<div class="stat"><b>${n}</b><span>${l}</span></div>`).join('');
+  $('tabs').innerHTML = Object.entries(TABS).map(([k, l]) => `<button class="${k === tab ? 'on' : ''}" data-tab="${k}">${l}</button>`).join('');
+  const q = $('search').value.toLowerCase();
+  const match = (o) => !q || JSON.stringify(o).toLowerCase().includes(q) || (o.mrn && name(o.mrn).toLowerCase().includes(q));
+  $('view').innerHTML = VIEWS[tab]((tab === 'messages' ? messages : records[tab]).filter(match));
+}
+
+const table = (head, rows, empty) => rows.length ? `<table><thead><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table>` : `<div class="empty">${empty}</div>`;
+
+const VIEWS = {
+  messages: (list) => table(['Received', 'Type', 'Control ID', 'From', 'ACK', ''], list.map((m, i) => {
+    const row = `<tr class="click" data-open="${i}"><td>${when(m.at)}</td><td><b>${esc(m.type)}</b></td><td class="muted">${esc(m.controlId)}</td><td class="muted">${esc(m.peer)}</td><td><span class="tag ${m.status}">${m.status}</span></td><td class="muted">${esc(m.error)}</td></tr>`;
+    return open === i ? row + `<tr><td colspan="6" style="padding:0"><div class="detail"><div><h4>Received</h4><pre>${esc(m.raw.replace(/\r/g, '\n'))}</pre></div><div><h4>EMR reply</h4><pre>${esc(m.reply.replace(/\r/g, '\n'))}</pre></div></div></td></tr>` : row;
+  }), 'No HL7 messages yet. Register a patient in MediLink to send ADT^A04.'),
+  patients: (list) => table(['MRN', 'Name', 'Birth date', 'Sex', 'National ID', 'Phone', 'Address', 'Updated'], list.map((p) =>
+    `<tr><td><b>${esc(p.mrn)}</b></td><td>${esc(p.givenName)} ${esc(p.familyName)}</td><td>${esc(p.birthDate)}</td><td>${esc(p.sex)}</td><td>${esc(p.nationalId)}</td><td>${esc(p.phone)}</td><td>${esc(p.address)}</td><td class="muted">${when(p.updatedAt)}</td></tr>`), 'No patients received.'),
+  appointments: (list) => table(['#', 'Patient', 'Time', 'Service', 'Status', 'Notes'], list.sort((a, b) => String(b.start).localeCompare(String(a.start))).map((a) =>
+    `<tr><td>${esc(a.id)}</td><td>${esc(name(a.mrn))}</td><td>${when(a.start)}</td><td>${esc(a.service ?? '—')}</td><td>${a.status}</td><td class="muted">${esc(a.notes)}</td></tr>`), 'No appointments received.'),
+  orders: (list) => table(['Placer #', 'Patient', 'Service', 'Priority', 'Ordered by', 'Ordered', 'Status'], list.map((o) =>
+    `<tr><td>${esc(o.placer)}</td><td>${esc(name(o.mrn))}</td><td><b>${esc(o.service)}</b> <span class="muted">${esc(o.code)}</span></td><td>${o.priority}</td><td>${esc(o.orderedBy)}</td><td>${when(o.orderedAt)}</td><td>${o.status}</td></tr>`), 'No orders received.'),
+  results: (list) => table(['Placer #', 'Patient', 'Service', 'Observations', 'Received'], list.sort((a, b) => b.receivedAt.localeCompare(a.receivedAt)).map((r) =>
+    `<tr><td>${esc(r.placer)}</td><td>${esc(name(r.mrn))}</td><td><b>${esc(r.service)}</b></td><td>${r.observations.map((o) => o.type === 'TX'
+      ? `<div><span class="muted">${esc(o.name)}:</span> ${esc(o.value)}</div>`
+      : `<div class="flag-${esc(o.flag)}">${esc(o.name)}: ${esc(o.value)} ${esc(o.unit)} <span class="muted">(${esc(o.range)})</span> ${o.flag && o.flag !== 'N' ? esc(o.flag) : ''}</div>`).join('')}</td><td class="muted">${when(r.receivedAt)}</td></tr>`), 'No results received.'),
+};
+
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-tab]'); if (t) { tab = t.dataset.tab; open = null; render(); }
+  const r = e.target.closest('[data-open]'); if (r) { const i = Number(r.dataset.open); open = open === i ? null : i; render(); }
+});
+$('search').addEventListener('input', render);
+load(); setInterval(load, 3000);
+</script>
+</body>
+</html>

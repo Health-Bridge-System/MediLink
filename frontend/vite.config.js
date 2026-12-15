@@ -1,8 +1,10 @@
 import { fileURLToPath } from 'node:url';
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 
-export default defineConfig({
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), '');
+  return {
   plugins: [react()],
   resolve: {
     // The DICOM viewer lives in ../imaging (separate from the main UI).
@@ -14,6 +16,8 @@ export default defineConfig({
     port: 5173,
     fs: { allow: ['..'] },
     // The browser calls /api on the same origin; Vite forwards it to Express.
-    proxy: { '/api': 'http://localhost:4000' },
+    // API_URL overrides the target when port 4000 is taken by something else.
+    proxy: { '/api': env.API_URL || 'http://localhost:4000' },
   },
+};
 });

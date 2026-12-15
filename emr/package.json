@@ -1,0 +1,12 @@
+{
+  "name": "medilink-emr-sim",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Hospital EMR simulator: HL7 v2.5.1 over MLLP with a web console",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": { "node": ">=20" }
+}

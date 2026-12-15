@@ -39,6 +39,17 @@ services:
     volumes:
       - medilink-orthanc:/var/lib/orthanc/db
 
+  emr:
+    build:
+      context: ./emr
+    container_name: medilink-emr
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:2575:2575"
+      - "127.0.0.1:8090:8090"
+    volumes:
+      - medilink-emr:/data
+
   ohif:
     build:
       context: ./ohif
@@ -73,5 +84,6 @@ services:
       - "127.0.0.1:8000:8000"
 
 volumes:
+  medilink-emr:
   medilink-mysql:
   medilink-orthanc:

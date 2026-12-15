@@ -12,6 +12,10 @@ const envSchema = z.object({
   ORTHANC_USERNAME: z.string().optional().default(''),
   ORTHANC_PASSWORD: z.string().optional().default(''),
   CDSS_URL: z.string().url().optional().default('http://localhost:8000'),
+  // HL7 link to the hospital EMR (MLLP over TCP). 'local' acknowledges without sending.
+  HL7_TRANSPORT: z.enum(['mllp', 'local']).default('mllp'),
+  EMR_HL7_HOST: z.string().default('localhost'),
+  EMR_HL7_PORT: z.coerce.number().int().positive().default(2575),
   DEMO_MODE: z
     .enum(['true', 'false'])
     .default('false')

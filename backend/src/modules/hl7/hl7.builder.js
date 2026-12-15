@@ -90,3 +90,15 @@ export function buildOruR01({ order, patient, item, results = [], report, contro
 export function buildAck({ originalControlId, ackCode = 'AA', controlId, at, text = '' }) {
   return [msh('ACK', controlId, at), `MSA|${ackCode}|${originalControlId}|${esc(text)}`].join('\r');
 }
+
+// Queries to the EMR. QRD-8 (who subject filter) carries the MediLink patient number.
+export const QUERY_TYPES = {
+  demographics: { type: 'QRY^A19', structure: 'QRY^A19^QRY_A19', what: 'DEM' },
+  results: { type: 'QRY^R02', structure: 'QRY^R02^QRY_R02', what: 'RES' },
+  appointments: { type: 'SQM^S25', structure: 'SQM^S25^SQM_S25', what: 'APN' },
+};
+
+export function buildQuery({ kind, patientId, controlId, at }) {
+  const q = QUERY_TYPES[kind];
+  return [msh(q.structure, controlId, at), `QRD|${hl7Timestamp(at)}|R|I|${controlId}|||50^RD|${patientId}^^^MEDILINK^MR|${q.what}|||T`].join('\r');
+}
