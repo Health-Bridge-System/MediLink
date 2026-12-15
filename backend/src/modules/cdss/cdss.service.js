@@ -5,9 +5,9 @@ import { duplicateOrderRule, labResultRules } from './cdss.rules.js';
 const patientSelect = { select: { id: true, fullName: true } };
 
 export class CdssService {
-  constructor({ prisma, cdssUrl }) {
+  constructor({ prisma, cdss }) {
     this.prisma = prisma;
-    this.cdssUrl = cdssUrl;
+    this.cdss = cdss;
   }
 
   async alertsForLabResults({ item, results }) {
@@ -38,7 +38,7 @@ export class CdssService {
 
   // Runs explainable technical checks on the real DICOM study in Orthanc.
   async analyzeImaging({ study, modality, expectedPatientId }) {
-    const out = await analyzeStudy({ studyId: study.id, studyUid: study.dicomStudyUid, modality, expectedPatientId }, this.cdssUrl);
+    const out = await analyzeStudy({ studyId: study.id, studyUid: study.dicomStudyUid, modality, expectedPatientId }, this.cdss);
     return this.prisma.cdssResult.create({
       data: {
         studyId: study.id,
@@ -58,6 +58,9 @@ export class CdssService {
           isDiagnostic: out.isDiagnostic,
           limitations: out.limitations,
           scores: out.scores,
+          ai: out.ai,
+          heatmap: out.heatmap,
+          heatmapLabel: out.heatmapLabel,
           stub: false,
         },
       },

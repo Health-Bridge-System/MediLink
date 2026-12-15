@@ -102,3 +102,18 @@ CDSS results and HL7 messages. Only administrators may call it.
 
 **Patient portal rules.** Ownership is enforced in the services, not only in the UI: a patient can read and pay
 only their own invoices (card only), and can change only their phone, email and address.
+
+## Security and AI (final release)
+
+**Service security.** The API is the only component that holds all service credentials. It signs in to Orthanc
+with a service account, sends an API key to the CDSS, and opens HL7 connections with a client certificate
+(mutual TLS). The CDSS uses its own Orthanc credentials; the OHIF gateway signs viewers in and adds the Orthanc
+credentials server-side. Secrets come from environment variables made by `scripts/setup-security.sh`, and the
+API refuses to start without a CDSS key (validated with Zod at start-up, like every other setting).
+
+**AI models.** The CDSS loads two pretrained PyTorch models at start-up; their weights are stored in the image at
+build time, so no internet is needed while running. `xray_ai.py` runs the TorchXRayVision DenseNet-121 on
+CR/DX studies and computes a Grad-CAM map for the top finding. `lung_ai.py` runs the lungmask R231 U-Net on
+chest CT volumes; `ct_analysis.py` then applies the existing rules inside the AI mask and reports the agreement
+with the threshold mask. If a model cannot load (`CDSS_AI_ENABLED=false`, missing weights), the service falls
+back to the rules and says so in the result's limitations, so AI is an addition and never a single point of failure.

@@ -27,12 +27,23 @@ function CheckList({ items }) {
   );
 }
 
-// Chest CT results come from published rules (emphysema index, Fleischner 2017);
-// other modalities get a technical quality-control report. Neither is a diagnosis.
+function AiBadge({ ai }) {
+  if (!ai) return null;
+  return (
+    <span className="badge tone-imaging" title={`${ai.model}: ${ai.task}`} style={{ marginLeft: 6 }}>
+      AI · {ai.task}
+    </span>
+  );
+}
+
+// Chest X-rays get an AI classifier with a Grad-CAM map; chest CT gets AI lung
+// segmentation plus published rules (emphysema index, Fleischner 2017); every study
+// gets technical quality checks. None of it is a diagnosis.
 export default function CdssResultCard({ result, canReview, canRerun, onReview, onRerun, busy }) {
   const ref = useRef(null);
   const isQualityReport = result?.details?.kind === 'image_quality';
   const isGuidelines = result?.details?.kind === 'chest_ct_guidelines';
+  const isXrayAi = result?.details?.kind === 'xray_ai';
   const checks = result?.details?.checks ?? [];
   const scores = Object.entries(result?.details?.scores ?? {}).sort((a, b) => b[1] - a[1]);
 
@@ -61,14 +72,61 @@ export default function CdssResultCard({ result, canReview, canRerun, onReview, 
         ) : (
           <div className="stack" style={{ gap: 12 }}>
             <div>
-              <div className="small muted">{isQualityReport ? 'DICOM technical review' : isGuidelines ? 'Guideline-based findings' : 'Suggested finding'}</div>
+              <div className="small muted">
+                {isXrayAi ? 'AI findings' : isQualityReport ? 'DICOM technical review' : isGuidelines ? 'Guideline-based findings' : 'Suggested finding'}
+                <AiBadge ai={result.details?.ai} />
+              </div>
               <div style={{ fontSize: 19, fontWeight: 800, color: 'var(--imaging)' }}>{result.prediction}</div>
               <div className="small muted mono">
                 {result.modelName} · {relative(result.createdAt)}
               </div>
             </div>
 
-            {isGuidelines ? (
+            {isXrayAi ? (
+              <>
+                <div className="callout small">{result.details.summary}</div>
+                {result.details.heatmap && (
+                  <figure style={{ margin: 0 }}>
+                    <img
+                      src={result.details.heatmap}
+                      alt={`${result.details.heatmapLabel}: warmer colours mark the regions that raised the model's score`}
+                      style={{ width: '100%', borderRadius: 10, display: 'block', background: '#000' }}
+                    />
+                    <figcaption className="small muted" style={{ marginTop: 4 }}>
+                      {result.details.heatmapLabel} (red = most influence)
+                    </figcaption>
+                  </figure>
+                )}
+                <CheckList items={result.details.findings ?? []} />
+                <details>
+                  <summary className="small strong" style={{ cursor: 'pointer' }}>All {scores.length} AI scores</summary>
+                  <div className="stack" style={{ gap: 6, marginTop: 10 }}>
+                    {scores.map(([label, p]) => (
+                      <div key={label}>
+                        <div className="spread small">
+                          <span>{label}</span>
+                          <b>{Math.round(p * 100)}%{p >= (result.details.ai?.operating_point ?? 0.5) ? ' · above threshold' : ''}</b>
+                        </div>
+                        <div className="confidence">
+                          <span style={{ width: `${p * 100}%`, opacity: p >= 0.5 ? 1 : 0.4 }} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+                <details>
+                  <summary className="small strong" style={{ cursor: 'pointer' }}>Image quality checks ({checks.length})</summary>
+                  <div style={{ marginTop: 10 }}>
+                    <CheckList items={checks} />
+                  </div>
+                </details>
+                <ul className="small muted" style={{ margin: 0, paddingLeft: 18 }}>
+                  {(result.details.limitations ?? []).map((l) => (
+                    <li key={l}>{l}</li>
+                  ))}
+                </ul>
+              </>
+            ) : isGuidelines ? (
               <>
                 <div className="callout small">{result.details.summary}</div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8 }}>

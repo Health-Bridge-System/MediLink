@@ -1,0 +1,4 @@
+# AI models (CPU). torch/torchvision come from the PyTorch CPU index (see Dockerfile).
+torchxrayvision==1.3.4
+lungmask==0.2.20
+Pillow>=10

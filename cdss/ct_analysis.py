@@ -134,10 +134,19 @@ def find_nodules(volume: np.ndarray, filled: np.ndarray, spacing: tuple[float, f
     return nodules[:10]
 
 
-def analyze_chest_ct(volume: np.ndarray, spacing: tuple[float, float, float]) -> dict[str, Any] | None:
-    """Return findings, or None when no lungs are visible (not a chest CT)."""
+def analyze_chest_ct(
+    volume: np.ndarray, spacing: tuple[float, float, float], ai_labels: np.ndarray | None = None
+) -> dict[str, Any] | None:
+    """Return findings, or None when no lungs are visible (not a chest CT).
+
+    ai_labels: optional U-Net lung labels (1 right, 2 left). When given, the rules run
+    inside the AI mask and the threshold mask is kept for comparison.
+    """
     voxel_ml = spacing[0] * spacing[1] * spacing[2] / 1000
-    lungs, filled = segment_lungs(volume, voxel_ml)
+    _, threshold_mask = segment_lungs(volume, voxel_ml)
+    threshold_ml = float(threshold_mask.sum() * voxel_ml)
+    use_ai = ai_labels is not None and float((ai_labels > 0).sum() * voxel_ml) >= 200
+    filled = ai_labels > 0 if use_ai else threshold_mask
     lung_ml = float(filled.sum() * voxel_ml)
     if lung_ml < 200:
         return None
@@ -188,14 +197,36 @@ def analyze_chest_ct(volume: np.ndarray, spacing: tuple[float, float, float]) ->
         parts.append(f"{len(nodules)} lung nodule(s), largest {nodules[0]['diameter_mm']} mm")
     prediction = " + ".join(parts) if parts else "No emphysema pattern or nodule candidates"
 
+    scores = {
+        "Lung volume (L)": round(lung_ml / 1000, 2),
+        "LAA%-950": round(laa, 1),
+        "Nodule candidates": len(nodules),
+        "Largest nodule (mm)": nodules[0]["diameter_mm"] if nodules else 0,
+    }
+    if use_ai:
+        right = float((ai_labels == 1).sum() * voxel_ml) / 1000
+        left = float((ai_labels == 2).sum() * voxel_ml) / 1000
+        threshold_laa = float((volume[threshold_mask] < EMPHYSEMA_HU).mean() * 100) if threshold_mask.any() else 0.0
+        both = (ai_labels > 0) & threshold_mask
+        dice = 2 * both.sum() / max(1, (ai_labels > 0).sum() + threshold_mask.sum())
+        scores.update({
+            "Right lung (L, AI)": round(right, 2),
+            "Left lung (L, AI)": round(left, 2),
+            "LAA%-950, threshold mask": round(threshold_laa, 1),
+            "AI vs threshold agreement (Dice)": round(float(dice), 2),
+        })
+        findings.insert(0, {
+            "code": "AI_SEGMENTATION",
+            "severity": "OK" if dice >= 0.8 else "INFO",
+            "title": f"U-Net lung segmentation: {lung_ml / 1000:.2f} L (right {right:.2f} L, left {left:.2f} L)",
+            "detail": f"Rules ran inside the AI mask. Agreement with the HU-threshold mask: Dice {dice:.2f}"
+                      + ("" if dice >= 0.8 else " (low: check the segmentation, e.g. dense disease or an unusual scan)") + ".",
+        })
+
     return {
         "prediction": prediction[:100],
         "findings": findings,
         "nodules": nodules,
-        "scores": {
-            "Lung volume (L)": round(lung_ml / 1000, 2),
-            "LAA%-950": round(laa, 1),
-            "Nodule candidates": len(nodules),
-            "Largest nodule (mm)": nodules[0]["diameter_mm"] if nodules else 0,
-        },
+        "scores": scores,
+        "segmentation": "ai" if use_ai else "threshold",
     }

@@ -10,23 +10,55 @@ from collections import OrderedDict
 import numpy as np
 import pydicom
 import requests
-from fastapi import FastAPI, HTTPException, Response
+import hmac
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Response
 from pydantic import BaseModel, Field
 
+import logging
+
+import lung_ai
+import xray_ai
 from ct_analysis import analyze_chest_ct, build_volume
+
+log = logging.getLogger("cdss")
+# AI models can be switched off (e.g. on a machine without the weights): the rules still run.
+AI_ENABLED = os.getenv("CDSS_AI_ENABLED", "true").lower() == "true"
 
 ORTHANC_URL = os.getenv("ORTHANC_URL", "http://orthanc:8042").rstrip("/")
 TIMEOUT = int(os.getenv("REQUEST_TIMEOUT_SECONDS", "120"))
+# Orthanc runs with authentication; the CDSS signs in with its own account.
+ORTHANC_AUTH = (os.getenv("ORTHANC_USERNAME"), os.getenv("ORTHANC_PASSWORD")) if os.getenv("ORTHANC_USERNAME") else None
+# Every endpoint except /health needs this key in the X-API-Key header.
+CDSS_API_KEY = os.getenv("CDSS_API_KEY", "")
+
+
+def require_api_key(x_api_key: str = Header(default="")):
+    if not CDSS_API_KEY:
+        raise HTTPException(status_code=503, detail="CDSS_API_KEY is not configured.")
+    if not hmac.compare_digest(x_api_key.encode(), CDSS_API_KEY.encode()):
+        raise HTTPException(status_code=401, detail="Invalid or missing API key.")
 
 app = FastAPI(
     title="MediLink Imaging CDSS",
-    version="2.0.0",
+    version="3.0.0",
     description=(
-        "Explainable DICOM quality checks and guideline-based chest CT analysis "
-        "(emphysema index and Fleischner 2017 nodule follow-up). "
-        "Decision support only: it does not replace a radiologist."
+        "AI and rule-based imaging decision support: a DenseNet-121 chest X-ray classifier "
+        "with Grad-CAM, U-Net lung segmentation for chest CT, guideline rules (emphysema index, "
+        "Fleischner 2017) and DICOM quality checks. Decision support only: it does not replace a radiologist."
     ),
 )
+
+
+@app.on_event("startup")
+def load_models() -> None:
+    if not AI_ENABLED:
+        return
+    for name, warm in (("X-ray classifier", xray_ai.warm_up), ("lung U-Net", lung_ai.warm_up)):
+        try:
+            warm()
+        except Exception as exc:  # the service still answers with rules only
+            log.warning("Could not load the %s: %s", name, exc)
 
 
 class AnalyzeRequest(BaseModel):
@@ -66,6 +98,7 @@ def _fetch_study_datasets(study_uid: str):
         found = requests.post(
             f"{ORTHANC_URL}/tools/find",
             json={"Level": "Study", "Query": {"StudyInstanceUID": study_uid}},
+            auth=ORTHANC_AUTH,
             timeout=30,
         )
         found.raise_for_status()
@@ -79,6 +112,7 @@ def _fetch_study_datasets(study_uid: str):
     try:
         archive = requests.get(
             f"{ORTHANC_URL}/studies/{orthanc_ids[0]}/archive",
+            auth=ORTHANC_AUTH,
             timeout=TIMEOUT,
         )
         archive.raise_for_status()
@@ -304,7 +338,7 @@ def quality_report(datasets: list[Any], expected_modality: str | None, expected_
 @app.get("/health")
 def health():
     try:
-        response = requests.get(f"{ORTHANC_URL}/system", timeout=5)
+        response = requests.get(f"{ORTHANC_URL}/system", auth=ORTHANC_AUTH, timeout=5)
         response.raise_for_status()
         pacs = response.json()
         return {
@@ -333,7 +367,7 @@ def largest_series(datasets: list[Any], series_uid: str | None = None) -> list[A
     return max(groups.values(), key=len)
 
 
-@app.post("/analyze")
+@app.post("/analyze", dependencies=[Depends(require_api_key)])
 def analyze(request: AnalyzeRequest):
     datasets = load_study_datasets(request.dicom_study_uid)
     result = quality_report(datasets, request.modality, request.expected_patient_id)
@@ -356,15 +390,23 @@ def analyze(request: AnalyzeRequest):
     }
 
     modality = next(iter(result["modality_counts"]), request.modality)
+    if modality in ("CR", "DX"):
+        return add_xray_ai(response, datasets)
     if modality != "CT":
         response["limitations"] = response["limitations"] + [
             f"Guideline-based image analysis is implemented for chest CT; {modality or 'this'} studies receive quality checks only.",
         ]
         return response
 
+    ai_labels, ai_error = None, None
     try:
         volume, spacing, _ = build_volume(largest_series(datasets))
-        chest = analyze_chest_ct(volume, spacing) if volume.shape[0] >= 5 else None
+        if AI_ENABLED and volume.shape[0] >= 5:
+            try:
+                ai_labels = lung_ai.segment_lungs_ai(volume)
+            except Exception as exc:
+                ai_error = str(exc)
+        chest = analyze_chest_ct(volume, spacing, ai_labels) if volume.shape[0] >= 5 else None
     except Exception as exc:  # keep the quality report even if the volume cannot be built
         response["limitations"] = response["limitations"] + [f"Volume analysis skipped: {exc}"]
         return response
@@ -376,20 +418,27 @@ def analyze(request: AnalyzeRequest):
         return response
 
     warnings = sum(1 for f in chest["findings"] if f["severity"] == "WARNING")
+    with_ai = chest["segmentation"] == "ai"
     response.update({
-        "model": "MediLink-ChestCT-Guidelines-v1",
+        "model": f"{lung_ai.MODEL_NAME} + ChestCT-Guidelines-v1" if with_ai else "MediLink-ChestCT-Guidelines-v1",
+        "ai": {"model": lung_ai.MODEL_NAME, "task": "lung segmentation"} if with_ai else None,
         "kind": "chest_ct_guidelines",
         "prediction": chest["prediction"],
         "scores": chest["scores"],
         "findings": chest["findings"],
         "nodules": chest["nodules"],
         "summary": (
-            f"Chest CT analysed with published rules: {warnings} finding(s) need attention. "
-            "Review each finding on the images before reporting."
+            f"Chest CT analysed with {'AI lung segmentation and ' if with_ai else ''}published rules: "
+            f"{warnings} finding(s) need attention. Review each finding on the images before reporting."
             if warnings else
-            "Chest CT analysed with published rules: no emphysema pattern and no nodule of 6 mm or more."
+            f"Chest CT analysed with {'AI lung segmentation and ' if with_ai else ''}published rules: "
+            "no emphysema pattern and no nodule of 6 mm or more."
         ),
-        "limitations": [
+        "limitations": ([
+            "Lung mask from the lungmask R231 U-Net (trained on 231 clinical CTs); it was not validated in this center.",
+        ] if with_ai else [
+            f"AI lung segmentation unavailable ({ai_error or 'disabled'}); HU-threshold segmentation was used.",
+        ]) + [
             "Emphysema index uses the LAA%-950 threshold of 5%; it assumes an inspiratory, non-contrast CT.",
             "Nodule candidates are found by density and shape; vessels, scars or atelectasis can be mistaken for nodules.",
             "Fleischner 2017 advice applies to incidental solid nodules in adults 35+ without known cancer.",
@@ -399,7 +448,49 @@ def analyze(request: AnalyzeRequest):
     return response
 
 
-@app.get("/volume")
+def add_xray_ai(response: dict[str, Any], datasets: list[Any]) -> dict[str, Any]:
+    """Chest radiograph: DenseNet-121 probabilities and a Grad-CAM map, next to the quality checks."""
+    if not AI_ENABLED:
+        response["limitations"] = response["limitations"] + ["The X-ray AI model is disabled (CDSS_AI_ENABLED=false)."]
+        return response
+    image = next((ds for ds in datasets if getattr(ds, "Rows", 0) and "PixelData" in ds), None)
+    if image is None:
+        return response
+    try:
+        ai = xray_ai.analyze_chest_xray(image)
+    except Exception as exc:
+        log.exception("X-ray AI failed")
+        response["limitations"] = response["limitations"] + [f"The X-ray AI model could not analyse this image: {exc}"]
+        return response
+    positives = sum(1 for f in ai["findings"] if f["severity"] == "WARNING")
+    response.update({
+        "model": xray_ai.MODEL_NAME,
+        "kind": "xray_ai",
+        "ai": {"model": xray_ai.MODEL_NAME, "task": "chest X-ray classification", "operating_point": xray_ai.POSITIVE},
+        "prediction": ai["prediction"],
+        "confidence": ai["confidence"],
+        "scores": ai["scores"],
+        "findings": ai["findings"],
+        "heatmap": ai["heatmap"],
+        "heatmap_label": ai["heatmap_label"],
+        "summary": (
+            f"AI classifier flagged {positives} finding(s) on this chest radiograph. "
+            "The heat map shows where the model looked; confirm every finding on the image."
+            if positives else
+            "AI classifier found no finding above its operating point. This does not rule out disease."
+        ),
+        "limitations": [
+            "DenseNet-121 from TorchXRayVision, trained on public adult chest X-ray datasets (frontal views); "
+            "lateral views, children and portable films may score unreliably.",
+            "Probabilities are calibrated so 50% is each finding's operating point; they are not the chance of disease in this patient.",
+            "Grad-CAM shows the image regions that raised the top score; it is a coarse explanation, not a lesion outline.",
+            "The model was not validated in this center. Decision support only: a radiologist must interpret the image.",
+        ] + [l for l in response["limitations"] if "quality" in l.lower()],
+    })
+    return response
+
+
+@app.get("/volume", dependencies=[Depends(require_api_key)])
 def volume(study_uid: str, series_uid: str | None = None, max_size: int = 256):
     """Return one series as an int16 Hounsfield volume for the MediLink viewer.
 

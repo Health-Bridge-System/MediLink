@@ -96,9 +96,17 @@ A result cannot be entered twice; ask an administrator to correct a wrong value.
 | Tools | **Length** (mm), **ROI** (mean HU, SD, area) and **Note**, saved to the patient record; only the author can delete them |
 | **Open in OHIF** | Opens the same study in the OHIF viewer |
 
-**Imaging CDSS.** For a chest CT the card shows lung volume, emphysema index (LAA%-950), nodule count and largest
-nodule with the Fleischner 2017 follow-up advice; nodules are circled when **CDSS markers** is ticked.
-Other studies get image-quality checks. Acknowledge or reject the result; **Run analysis again** repeats it.
+**Imaging CDSS.** Results marked **AI** come from a trained model:
+- **Chest X-ray (CR/DX):** a DenseNet-121 classifier gives a probability for 18 findings (pneumonia, effusion,
+  cardiomegaly, nodule…). 50% is each finding's threshold; findings above it are listed first. The **Grad-CAM**
+  picture shows in red the regions that raised the top score: check that they are in the lungs, not on a label or tube.
+- **Chest CT:** a U-Net segments the right and left lung; the rules then measure the emphysema index (LAA%-950)
+  and find nodules with the Fleischner 2017 follow-up advice inside that mask. Nodules are circled when **CDSS markers**
+  is ticked. The card also shows how well the AI mask agrees with a simple threshold mask (Dice); a low value means
+  check the segmentation.
+- **Other studies:** image-quality checks only.
+
+The models were trained on public data and were not validated in this center. Acknowledge or reject the result; **Run analysis again** repeats it.
 
 **Report.** Write *Findings* and *Impression*, **Save draft**, then **Sign & release**. Signing releases the report,
 sends HL7 ORU^R01 and completes the order. A signed report cannot be edited.

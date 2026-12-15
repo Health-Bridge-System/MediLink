@@ -17,3 +17,16 @@ docker run --rm -v "$PWD/sample-data:/out" medilink-repo-cdss python /out/genera
 ```
 
 They are test phantoms, not patient scans, and must never be used for clinical decisions.
+
+## Chest X-ray (`chest-xray/`)
+
+`nih-00000001_000.png` is image 00000001_000 of the NIH ChestX-ray14 dataset (released by the NIH Clinical
+Center for public use; labelled *Cardiomegaly*), taken from the TorchXRayVision test files at 512×512.
+`chest-xray-pa.dcm` is the same image wrapped as a DICOM CR with no patient data, made with:
+
+```bash
+python sample-data/image_to_dicom_cr.py sample-data/chest-xray/nih-00000001_000.png sample-data/chest-xray/chest-xray-pa.dcm
+```
+
+Upload it to a *Chest X-ray (PA)* order to see the AI classifier and its Grad-CAM map. In demo mode it can be
+uploaded again and again (MediLink copies it with new UIDs).

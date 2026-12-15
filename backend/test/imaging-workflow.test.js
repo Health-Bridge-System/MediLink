@@ -88,7 +88,11 @@ test('a chest CT goes from upload to guideline-based CDSS findings', async (t) =
   assert.equal(study.body.series[0].numInstances, 80);
 
   const result = study.body.cdssResults[0];
-  assert.equal(result.modelName, 'MediLink-ChestCT-Guidelines-v1');
+  // The U-Net segments the lungs (AI); the published rules then run inside that mask.
+  assert.equal(result.modelName, 'lungmask-U-Net-R231 + ChestCT-Guidelines-v1');
+  assert.equal(result.details.ai.task, 'lung segmentation');
+  assert.ok(result.details.findings.some((f) => f.code === 'AI_SEGMENTATION'));
+  assert.ok(result.details.scores['AI vs threshold agreement (Dice)'] >= 0.8);
   assert.match(result.prediction, /Emphysema pattern/);
   assert.match(result.prediction, /nodule/);
   assert.ok(result.details.findings.some((f) => f.code === 'LUNG_NODULE' && /Fleischner/.test(f.detail)));
@@ -125,4 +129,38 @@ test('a chest CT goes from upload to guideline-based CDSS findings', async (t) =
   assert.equal(gone.status, 404);
   const reopened = await api.request('GET', `/orders/${order.body.id}`, { token: admin });
   assert.equal(reopened.body.items[0].status, 'ORDERED');
+});
+
+// Doctor orders a chest X-ray -> radiologist uploads it -> the DenseNet classifier
+// scores 18 findings and returns a Grad-CAM map. The NIH sample image is labelled cardiomegaly.
+test('a chest X-ray is classified by the AI model with a Grad-CAM map', async (t) => {
+  const radiologist = await api.tokenFor('rad.youssef');
+  const status = await api.request('GET', '/imaging/pacs/status', { token: radiologist });
+  if (!status.body.connected) return t.skip('Orthanc PACS is not running (docker compose up -d)');
+
+  const doctor = await api.tokenFor('dr.salma');
+  const services = await api.request('GET', '/services', { token: doctor });
+  const xray = (services.body.items ?? services.body).find((s) => s.name === 'Chest X-ray (PA)');
+  const order = await api.request('POST', '/orders', { token: doctor, body: { patientId: 6, serviceIds: [xray.id] } });
+  assert.equal(order.status, 201);
+  const itemId = order.body.items[0].id;
+
+  const [file] = freshCopies([readFileSync(fileURLToPath(new URL('../../sample-data/chest-xray/chest-xray-pa.dcm', import.meta.url)))]);
+  const upload = await fetch(`${api.base}/imaging/orders/${itemId}/instances`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${radiologist}`, 'Content-Type': 'application/dicom' },
+    body: file,
+  });
+  assert.equal(upload.status, 201);
+  const { orthancStudyId } = await upload.json();
+
+  const study = await api.request('POST', `/imaging/orders/${itemId}/finalize`, { token: radiologist, body: { orthancStudyId } });
+  assert.equal(study.status, 201);
+  const result = study.body.cdssResults[0];
+  assert.equal(result.details.kind, 'xray_ai');
+  assert.match(result.modelName, /densenet121/);
+  assert.equal(Object.keys(result.details.scores).length, 18);
+  assert.match(result.prediction, /Cardiomegaly/);
+  assert.match(result.details.heatmap, /^data:image\/png;base64,/);
+  assert.ok(result.details.checks.length > 0, 'quality checks still run next to the AI');
 });
