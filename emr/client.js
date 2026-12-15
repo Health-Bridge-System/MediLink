@@ -6,20 +6,31 @@
 //   node client.js send <file.hl7>      send any HL7 message from a file
 //
 // EMR_HOST and EMR_PORT choose the server (default localhost:2575).
+// With TLS: EMR_TLS_CA (server CA) and, for mutual TLS, EMR_TLS_CERT / EMR_TLS_KEY.
 import fs from 'node:fs';
 import net from 'node:net';
+import tls from 'node:tls';
 import { controlId, frame, mllpReader, timestamp } from './hl7.js';
 
 const HOST = process.env.EMR_HOST ?? 'localhost';
 const PORT = Number(process.env.EMR_PORT ?? 2575);
 
-export function sendMllp(message, { host = HOST, port = PORT, timeoutMs = 5000 } = {}) {
+const readEnv = (name) => (process.env[name] ? fs.readFileSync(process.env[name]) : undefined);
+const ENV_TLS = process.env.EMR_TLS_CA ? { ca: readEnv('EMR_TLS_CA'), cert: readEnv('EMR_TLS_CERT'), key: readEnv('EMR_TLS_KEY') } : null;
+
+// tlsOptions: null for plain TCP, or { ca, cert, key, servername } for TLS.
+export function sendMllp(message, { host = HOST, port = PORT, timeoutMs = 5000, tlsOptions = ENV_TLS } = {}) {
   return new Promise((resolve, reject) => {
-    const socket = net.connect(port, host);
+    const socket = tlsOptions
+      ? tls.connect({ host, port, servername: tlsOptions.servername ?? host, minVersion: 'TLSv1.2', ...tlsOptions })
+      : net.connect(port, host);
     socket.setTimeout(timeoutMs, () => socket.destroy(new Error('No reply from the EMR')));
-    socket.on('connect', () => socket.write(frame(message)));
-    socket.on('data', mllpReader((reply) => (socket.end(), resolve(reply))));
+    socket.on(tlsOptions ? 'secureConnect' : 'connect', () => socket.write(frame(message)));
+    let done = false;
+    socket.on('data', mllpReader((reply) => ((done = true), socket.end(), resolve(reply))));
     socket.on('error', reject);
+    // The EMR closed the connection without replying (e.g. plain TCP to a TLS port).
+    socket.on('close', () => done || reject(new Error('The EMR closed the connection without a reply')));
   });
 }
 

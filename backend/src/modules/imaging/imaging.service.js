@@ -32,11 +32,11 @@ function dicomPerformedAt(tags = {}) {
 }
 
 export class ImagingService {
-  constructor({ prisma, events, pacsClient, cdssUrl, demoMode = false }) {
+  constructor({ prisma, events, pacsClient, cdss, demoMode = false }) {
     this.prisma = prisma;
     // Demo mode: the same test files may be uploaded to several orders; each gets its own copy.
     this.demoMode = demoMode;
-    this.cdssUrl = cdssUrl;
+    this.cdss = cdss;
     this.events = events;
     this.pacsClient = pacsClient;
   }
@@ -58,7 +58,7 @@ export class ImagingService {
       throw new BadRequestException('This series has no DICOM images in the PACS.');
     }
     try {
-      return await fetchVolume({ studyUid: series.study.dicomStudyUid, seriesUid: series.seriesUid }, this.cdssUrl);
+      return await fetchVolume({ studyUid: series.study.dicomStudyUid, seriesUid: series.seriesUid }, this.cdss);
     } catch (error) {
       if (error.status === 404) {
         throw new NotFoundException('The images for this study are not in the PACS. Upload the DICOM files for this order to view them.');

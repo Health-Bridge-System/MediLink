@@ -1,8 +1,10 @@
 # HL7 interface specification
 
 MediLink exchanges **HL7 version 2.5.1** messages with the hospital EMR (`emr/`). The connection is
-**MLLP over TCP** (port 2575): each message is sent as `0x0B` + message + `0x1C 0x0D`, and the
-receiver answers on the same connection.
+**MLLP over mutual TLS** (TLS 1.2 or newer, port 2575): each message is sent as `0x0B` + message + `0x1C 0x0D`, and the
+receiver answers on the same connection. HL7 v2 has no sign-in of its own, so the certificates are the
+authentication: the EMR accepts only a client certificate signed by the MediLink CA, and MediLink checks the
+EMR's server certificate against the same CA. `scripts/setup-security.sh` creates the CA and both certificates.
 
 | | MediLink | EMR |
 |---|---|---|
@@ -97,6 +99,7 @@ MSA|AA|MLMXHUH53LUAVD|Results filed
 
 ```bash
 cd emr
+export EMR_TLS_CA=../certs/ca.crt EMR_TLS_CERT=../certs/medilink-client.crt EMR_TLS_KEY=../certs/medilink-client.key
 node client.js demographics 6     # QRY^A19 for patient 6
 node client.js results 6          # QRY^R02
 node client.js appointments 6     # SQM^S25

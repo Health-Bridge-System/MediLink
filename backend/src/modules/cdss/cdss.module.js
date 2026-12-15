@@ -11,7 +11,7 @@ export default defineModule({
   name: 'cdss',
   path: '/cdss',
   providers: {
-    cdssService: (c) => new CdssService({ prisma: c.resolve('prisma'), cdssUrl: c.resolve('config').CDSS_URL }),
+    cdssService: (c) => new CdssService({ prisma: c.resolve('prisma'), cdss: { url: c.resolve('config').CDSS_URL, apiKey: c.resolve('config').CDSS_API_KEY } }),
   },
   listeners: (events, c) => {
     const cdss = c.resolve('cdssService');

@@ -68,3 +68,45 @@ test('exchanges messages over a real MLLP connection', async () => {
     server.close();
   }
 });
+
+test('MLLP over mutual TLS accepts only clients with a certificate from the CA', async (t) => {
+  const { execFileSync } = await import('node:child_process');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'emr-tls-'));
+  const ssl = (...args) => execFileSync('openssl', args, { cwd: dir, stdio: 'ignore' });
+  try {
+    ssl('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=Test CA', '-keyout', 'ca.key', '-out', 'ca.crt');
+    for (const [name, ext] of [['server', 'subjectAltName=DNS:localhost,IP:127.0.0.1'], ['client', 'extendedKeyUsage=clientAuth']]) {
+      fs.writeFileSync(path.join(dir, `${name}.ext`), ext);
+      ssl('req', '-newkey', 'rsa:2048', '-nodes', '-subj', `/CN=${name}`, '-keyout', `${name}.key`, '-out', `${name}.csr`);
+      ssl('x509', '-req', '-in', `${name}.csr`, '-CA', 'ca.crt', '-CAkey', 'ca.key', '-CAcreateserial', '-days', '1', '-extfile', `${name}.ext`, '-out', `${name}.crt`);
+    }
+  } catch {
+    t.skip('openssl not available');
+    return;
+  }
+  const read = (f) => fs.readFileSync(path.join(dir, f));
+  const emr = new Emr(new EmrStore(null));
+  const server = await startMllp(0, emr, { cert: read('server.crt'), key: read('server.key'), ca: read('ca.crt'), requestCert: true, rejectUnauthorized: true });
+  const { port } = server.address();
+  try {
+    const ok = parse(await sendMllp(ADT, { host: '127.0.0.1', port, tlsOptions: { ca: read('ca.crt'), cert: read('client.crt'), key: read('client.key'), servername: 'localhost' } }));
+    assert.equal(field(ok.get('MSA'), 1), 'AA');
+    await assert.rejects(sendMllp(ADT, { host: '127.0.0.1', port, timeoutMs: 2000, tlsOptions: { ca: read('ca.crt'), servername: 'localhost' } }));
+    await assert.rejects(sendMllp(ADT, { host: '127.0.0.1', port, timeoutMs: 2000, tlsOptions: null }));
+  } finally {
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the console requires the configured sign-in', async () => {
+  const { isAuthorized } = await import('../server.js');
+  const basic = (u, p) => `Basic ${Buffer.from(`${u}:${p}`).toString('base64')}`;
+  assert.equal(isAuthorized(basic('admin', 's3cret'), 'admin', 's3cret'), true);
+  assert.equal(isAuthorized(basic('admin', 'wrong'), 'admin', 's3cret'), false);
+  assert.equal(isAuthorized('', 'admin', 's3cret'), false);
+  assert.equal(isAuthorized(basic('admin', ''), undefined, undefined), false);
+});

@@ -27,7 +27,9 @@ services:
       DICOM_WEB_PLUGIN_ENABLED: "true"
       ORTHANC__NAME: "MediLink PACS"
       ORTHANC__REMOTE_ACCESS_ALLOWED: "true"
-      ORTHANC__AUTHENTICATION_ENABLED: "false"
+      # Every REST and DICOMweb call needs this account (secrets come from .env, see scripts/setup-security.sh).
+      ORTHANC__AUTHENTICATION_ENABLED: "true"
+      ORTHANC__REGISTERED_USERS: '{"${ORTHANC_USERNAME:?run scripts/setup-security.sh}": "${ORTHANC_PASSWORD:?run scripts/setup-security.sh}"}'
       ORTHANC__DICOM_AET: "MEDILINK"
       ORTHANC__DICOM_PORT: "4242"
       ORTHANC__DICOM_WEB__ENABLE: "true"
@@ -44,11 +46,21 @@ services:
       context: ./emr
     container_name: medilink-emr
     restart: unless-stopped
+    environment:
+      # MLLP over TLS; MLLP_TLS_CA makes it mutual TLS (only MediLink's client certificate is accepted).
+      MLLP_TLS_CERT: /certs/emr-server.crt
+      MLLP_TLS_KEY: /certs/emr-server.key
+      MLLP_TLS_CA: /certs/ca.crt
+      EMR_CONSOLE_USER: "${EMR_CONSOLE_USER:?run scripts/setup-security.sh}"
+      EMR_CONSOLE_PASSWORD: "${EMR_CONSOLE_PASSWORD:?run scripts/setup-security.sh}"
     ports:
       - "127.0.0.1:2575:2575"
       - "127.0.0.1:8090:8090"
     volumes:
       - medilink-emr:/data
+      - ./certs/emr-server.crt:/certs/emr-server.crt:ro
+      - ./certs/emr-server.key:/certs/emr-server.key:ro
+      - ./certs/ca.crt:/certs/ca.crt:ro
 
   ohif:
     build:
@@ -65,10 +77,14 @@ services:
     depends_on:
       - ohif
       - orthanc
+    environment:
+      ORTHANC_BASIC_AUTH: "${ORTHANC_BASIC_AUTH:?run scripts/setup-security.sh}"
     ports:
       - "127.0.0.1:3001:80"
     volumes:
-      - ./ohif/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      # The nginx image fills ${ORTHANC_BASIC_AUTH} into the template at start-up.
+      - ./ohif/nginx.conf:/etc/nginx/templates/default.conf.template:ro
+      - ./ohif/htpasswd:/etc/nginx/htpasswd:ro
 
   cdss:
     build:
@@ -79,6 +95,9 @@ services:
       - orthanc
     environment:
       ORTHANC_URL: "http://orthanc:8042"
+      ORTHANC_USERNAME: "${ORTHANC_USERNAME:?run scripts/setup-security.sh}"
+      ORTHANC_PASSWORD: "${ORTHANC_PASSWORD:?run scripts/setup-security.sh}"
+      CDSS_API_KEY: "${CDSS_API_KEY:?run scripts/setup-security.sh}"
       REQUEST_TIMEOUT_SECONDS: "120"
     ports:
       - "127.0.0.1:8000:8000"

@@ -6,6 +6,14 @@ import { EVENTS } from '../../core/events.js';
 import { Hl7Controller } from './hl7.controller.js';
 import { Hl7Service } from './hl7.service.js';
 import { queryHl7Dto } from './dto/query-hl7.dto.js';
+import fs from 'node:fs';
+
+// Reads the certificate files named in .env once at startup.
+function emrTlsOptions(config) {
+  if (!config.EMR_HL7_TLS) return null;
+  const read = (file) => (file ? fs.readFileSync(file) : undefined);
+  return { ca: read(config.EMR_HL7_TLS_CA), cert: read(config.EMR_HL7_TLS_CERT), key: read(config.EMR_HL7_TLS_KEY) };
+}
 
 export default defineModule({
   name: 'hl7',
@@ -13,7 +21,7 @@ export default defineModule({
   providers: {
     hl7Service: (c) => {
       const config = c.resolve('config');
-      return new Hl7Service({ prisma: c.resolve('prisma'), transport: config.HL7_TRANSPORT, emrHost: config.EMR_HL7_HOST, emrPort: config.EMR_HL7_PORT });
+      return new Hl7Service({ prisma: c.resolve('prisma'), transport: config.HL7_TRANSPORT, emrHost: config.EMR_HL7_HOST, emrPort: config.EMR_HL7_PORT, tlsOptions: emrTlsOptions(config) });
     },
   },
   // HL7 reacts to clinical events; no other module calls it directly.

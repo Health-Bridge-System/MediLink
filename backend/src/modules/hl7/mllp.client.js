@@ -1,16 +1,20 @@
 // MLLP (Minimal Lower Layer Protocol): the standard way to carry HL7 v2 over TCP.
 // Each message is framed as <VT> message <FS><CR>; the receiver answers on the same socket.
 import net from 'node:net';
+import tls from 'node:tls';
 
 const START = 0x0b;
 const END = Buffer.from([0x1c, 0x0d]);
 
-export function sendMllp(message, { host, port, timeoutMs = 5000 }) {
+// tlsOptions: null for plain TCP, or { ca, cert, key } for MLLP over TLS (mutual TLS when cert/key are given).
+export function sendMllp(message, { host, port, timeoutMs = 5000, tlsOptions = null }) {
   return new Promise((resolve, reject) => {
     let buffer = Buffer.alloc(0);
-    const socket = net.connect(port, host);
+    const socket = tlsOptions
+      ? tls.connect({ host, port, servername: host, minVersion: 'TLSv1.2', ...tlsOptions })
+      : net.connect(port, host);
     socket.setTimeout(timeoutMs, () => socket.destroy(new Error(`No HL7 reply from ${host}:${port}`)));
-    socket.on('connect', () => socket.write(Buffer.concat([Buffer.from([START]), Buffer.from(message, 'utf8'), END])));
+    socket.on(tlsOptions ? 'secureConnect' : 'connect', () => socket.write(Buffer.concat([Buffer.from([START]), Buffer.from(message, 'utf8'), END])));
     socket.on('data', (chunk) => {
       buffer = Buffer.concat([buffer, chunk]);
       const start = buffer.indexOf(START);
@@ -20,6 +24,9 @@ export function sendMllp(message, { host, port, timeoutMs = 5000 }) {
         resolve(buffer.subarray(start + 1, end).toString('utf8'));
       }
     });
+    // A connection closed without a reply (e.g. a TLS mismatch) is a failure, never a hang.
+    // After a successful reply, this later reject is ignored by the settled promise.
+    socket.on('close', () => reject(new Error(`EMR at ${host}:${port} closed the connection without an HL7 reply`)));
     socket.on('error', (error) =>
       reject(error.code === 'ECONNREFUSED' ? new Error(`EMR not reachable at ${host}:${port}`) : error),
     );

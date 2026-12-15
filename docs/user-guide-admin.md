@@ -10,9 +10,10 @@ Requirements: Docker (Docker Desktop on Windows/macOS), Node.js 20 or newer, npm
 ```bash
 git clone https://github.com/<organisation>/MediLink.git
 cd MediLink
-docker compose up -d --build          # MySQL, Orthanc PACS, CDSS, EMR, OHIF
+cp backend/.env.example backend/.env  # then set JWT_SECRET (16+ characters)
+./scripts/setup-security.sh           # certificates and random service passwords (see section 9)
+docker compose up -d --build          # MySQL, Orthanc PACS, CDSS (with AI models), EMR, OHIF
 cd backend
-cp .env.example .env                  # then set JWT_SECRET (16+ characters)
 npm install
 npx prisma migrate deploy             # create the tables
 npm run db:seed                       # demo data and accounts (ERASES the database)
@@ -41,9 +42,11 @@ If port 4000 is taken, set `PORT=4100` in `backend/.env` and `API_URL=http://loc
 | `DATABASE_URL` | MySQL connection, default `mysql://medilink:medilink_dev@localhost:3307/medilink` |
 | `JWT_SECRET`, `JWT_EXPIRES_IN` | Token signing key (keep secret) and lifetime |
 | `ORTHANC_URL` | PACS address |
-| `CDSS_URL` | Imaging CDSS address |
+| `ORTHANC_USERNAME`, `ORTHANC_PASSWORD` | The API's Orthanc account |
+| `CDSS_URL`, `CDSS_API_KEY` | Imaging CDSS address and the key it requires |
 | `HL7_TRANSPORT` | `mllp` (send to the EMR) or `local` (acknowledge without sending) |
 | `EMR_HL7_HOST`, `EMR_HL7_PORT` | EMR address, default `localhost:2575` |
+| `EMR_HL7_TLS`, `EMR_HL7_TLS_CA`, `EMR_HL7_TLS_CERT`, `EMR_HL7_TLS_KEY` | MLLP over mutual TLS: the CA and MediLink's client certificate |
 | `DEMO_MODE` | `true` shows quick sign-in buttons and lets the same test DICOM files be uploaded to several orders. **Set `false` outside demonstrations.** |
 
 ## 3. Daily checks
@@ -83,6 +86,8 @@ Use it to answer "who changed this record?".
 | EMR was reset or is new | **HL7 messages → Replay all to EMR** sends the whole history again. |
 | OHIF shows a black image | Scroll to the middle slices; the first slices of a head MRI are nearly empty. Press Ctrl+Shift+R after an OHIF update. |
 | CDSS not available | `docker compose up -d cdss`; then **Run analysis again** on the study. |
+| HL7 messages fail with "closed the connection" or a certificate error | The EMR and the API use different certificates: run `scripts/setup-security.sh`, then `docker compose up -d emr` and restart the API. |
+| `docker compose` says "run scripts/setup-security.sh" | The root `.env` with the service passwords is missing; run the script. |
 
 ## 8. Backups
 
@@ -94,9 +99,24 @@ docker run --rm -v medilink-repo_medilink-orthanc:/d -v "$PWD":/b alpine tar czf
 Restore the database with `docker exec -i medilink-mysql mysql -uroot -pmedilink_root medilink < backup.sql`.
 Backup files are ignored by Git (`backup-*.sql`) and must never be committed: they contain patient data.
 
-## 9. Security notes
+## 9. Security
 
-- Passwords are stored as bcrypt hashes; sessions use signed JWTs.
-- Every API route checks the role, and patient-owned data is filtered by owner.
-- Orthanc, MySQL, the CDSS and the EMR listen on 127.0.0.1 only. Do not expose them to a network without adding authentication and TLS.
-- This is a university prototype, not a certified medical device.
+`scripts/setup-security.sh` prepares everything below. It keeps existing files, so it is safe to run again;
+delete `certs/` to issue new certificates. The secrets live in `.env` (repository root) and `backend/.env`,
+the certificates in `certs/`; all three are ignored by Git.
+
+| Link | Protection |
+|---|---|
+| Browser → API | Bcrypt passwords, signed JWT (8 h), role check on every route, ownership checks for patient data, Zod validation of every request, audit log |
+| API → Orthanc PACS | Orthanc authentication on; only the `medilink` account (random password) can read or write images |
+| API → CDSS | `X-API-Key` header required on `/analyze` and `/volume` (compared in constant time); `/health` stays open |
+| CDSS → Orthanc | The CDSS signs in to Orthanc with the same service account |
+| API → EMR (HL7) | MLLP over **mutual TLS 1.2+**: the EMR shows a certificate signed by the MediLink CA, and accepts only clients with a certificate from that CA. Plain TCP is refused |
+| EMR console (:8090) | HTTP Basic sign-in (`EMR_CONSOLE_USER` / `EMR_CONSOLE_PASSWORD`) |
+| OHIF viewer (:3001) | Sign-in at the gateway (`OHIF_USER` / `OHIF_PASSWORD`); the gateway adds the Orthanc credentials itself, so the PACS password never reaches the browser |
+
+Every service still listens on 127.0.0.1 only. Before putting MediLink on a network you would also need HTTPS
+for the website and API (a reverse proxy with a real certificate), a database password other than the
+development one, and certificates from the hospital's own CA.
+
+This is a university prototype, not a certified medical device.

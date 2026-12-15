@@ -20,7 +20,7 @@ export default defineModule({
       prisma: c.resolve('prisma'),
       events: c.resolve('events'),
       pacsClient: c.resolve('orthancClient'),
-      cdssUrl: c.resolve('config').CDSS_URL,
+      cdss: { url: c.resolve('config').CDSS_URL, apiKey: c.resolve('config').CDSS_API_KEY },
       demoMode: c.resolve('config').DEMO_MODE,
     }),
   },

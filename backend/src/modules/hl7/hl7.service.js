@@ -6,10 +6,10 @@ import { parseHl7, sendMllp } from './mllp.client.js';
 // and reply in hl7_message. With HL7_TRANSPORT=local, messages are acknowledged
 // locally instead (for working without the EMR container).
 export class Hl7Service {
-  constructor({ prisma, transport = 'mllp', emrHost = 'localhost', emrPort = 2575 }) {
+  constructor({ prisma, transport = 'mllp', emrHost = 'localhost', emrPort = 2575, tlsOptions = null }) {
     this.prisma = prisma;
     this.transport = transport;
-    this.emr = { host: emrHost, port: emrPort };
+    this.emr = { host: emrHost, port: emrPort, tlsOptions };
   }
 
   async exchange(rawMessage, controlId) {

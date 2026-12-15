@@ -117,5 +117,6 @@ a patient only ever receives their own records, and a doctor only their own appo
 | GET | `/audit` | admin | Audit log of sign-ins and record changes |
 | GET | `/system/health` | public | API and database health |
 
-The CDSS service has its own small API (`cdss/app.py`, port 8000): `GET /health`, `POST /analyze`, `GET /volume`.
-The EMR has an HTTP API on port 8090 (`/api/records`, `/api/messages`, `/api/health`); see `emr/README.md`.
+The CDSS service has its own small API (`cdss/app.py`, port 8000): `GET /health` (open), `POST /analyze` and
+`GET /volume` (both need the `X-API-Key` header). The EMR has an HTTP API on port 8090 (`/api/records`,
+`/api/messages` need the console sign-in; `/api/health` is open); see `emr/README.md`.
