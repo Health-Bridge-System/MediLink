@@ -1378,3 +1378,33 @@ table.table {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Reports & analytics */
+.reports-page .section-title {
+  font-size: 15px;
+  font-weight: 650;
+  margin: 10px 0 -4px;
+  color: var(--text-muted, inherit);
+  letter-spacing: 0.01em;
+}
+.reports-page .input[type='date'] {
+  width: auto;
+  height: 32px;
+  padding: 0 8px;
+}
+
+@media print {
+  .sidebar,
+  .topbar,
+  .no-print,
+  .toasts {
+    display: none !important;
+  }
+  .reports-page .card {
+    break-inside: avoid;
+    box-shadow: none;
+  }
+  body {
+    background: #fff;
+  }
+}

@@ -113,4 +113,158 @@ export class ReportsService {
     }
     return result;
   }
+
+  // Full report for a period: patient statistics, financial insights and system performance.
+  async analytics({ from, to }) {
+    const p = this.prisma;
+    const range = { gte: from, lte: to };
+    const [
+      newPatients,
+      totalPatients,
+      genderRows,
+      ageRows,
+      patientsByMonth,
+      appointmentRows,
+      invoiced,
+      collected,
+      outstandingRows,
+      byMethod,
+      byServiceType,
+      revenueByMonth,
+      topServicesRevenue,
+      icdRevenue,
+      turnaround,
+      itemStatus,
+      cdssReview,
+      criticalAlerts,
+      hl7Rows,
+      busiestHours,
+    ] = await Promise.all([
+      p.patient.count({ where: { createdAt: range } }),
+      p.patient.count(),
+      p.patient.groupBy({ by: ['gender'], _count: { _all: true } }),
+      p.$queryRaw`
+        SELECT CASE
+          WHEN TIMESTAMPDIFF(YEAR, birth_date, CURDATE()) < 18 THEN '0-17'
+          WHEN TIMESTAMPDIFF(YEAR, birth_date, CURDATE()) < 35 THEN '18-34'
+          WHEN TIMESTAMPDIFF(YEAR, birth_date, CURDATE()) < 50 THEN '35-49'
+          WHEN TIMESTAMPDIFF(YEAR, birth_date, CURDATE()) < 65 THEN '50-64'
+          ELSE '65+' END AS band, COUNT(*) AS n
+        FROM patient GROUP BY band ORDER BY band`,
+      p.$queryRaw`
+        SELECT DATE_FORMAT(created_at, '%Y-%m') AS month, COUNT(*) AS n
+        FROM patient WHERE created_at BETWEEN ${from} AND ${to}
+        GROUP BY month ORDER BY month`,
+      p.appointment.groupBy({ by: ['status'], where: { dateTime: range }, _count: { _all: true } }),
+      p.invoice.aggregate({ where: { createdAt: range }, _sum: { total: true }, _count: { _all: true } }),
+      p.payment.aggregate({ where: { paidAt: range }, _sum: { amount: true }, _count: { _all: true } }),
+      p.$queryRaw`
+        SELECT COALESCE(SUM(i.total - COALESCE(pp.paid, 0)), 0) AS balance, COUNT(*) AS n
+        FROM invoice i
+        LEFT JOIN (SELECT invoice_id, SUM(amount) AS paid FROM payment GROUP BY invoice_id) pp ON pp.invoice_id = i.invoice_id
+        WHERE i.payment_status <> 'PAID'`,
+      p.payment.groupBy({ by: ['method'], where: { paidAt: range }, _sum: { amount: true }, _count: { _all: true } }),
+      p.$queryRaw`
+        SELECT s.type AS type, SUM(ii.price) AS total, COUNT(*) AS n
+        FROM invoice_item ii
+        JOIN invoice i ON i.invoice_id = ii.invoice_id
+        JOIN order_item oi ON oi.item_id = ii.order_item_id
+        JOIN service s ON s.service_id = oi.service_id
+        WHERE i.created_at BETWEEN ${from} AND ${to}
+        GROUP BY s.type`,
+      p.$queryRaw`
+        SELECT m.month, COALESCE(inv.total, 0) AS invoiced, COALESCE(pay.total, 0) AS collected FROM
+          (SELECT DATE_FORMAT(created_at, '%Y-%m') AS month FROM invoice WHERE created_at BETWEEN ${from} AND ${to}
+           UNION SELECT DATE_FORMAT(paid_at, '%Y-%m') FROM payment WHERE paid_at BETWEEN ${from} AND ${to}) m
+        LEFT JOIN (SELECT DATE_FORMAT(created_at, '%Y-%m') AS month, SUM(total) AS total FROM invoice
+                   WHERE created_at BETWEEN ${from} AND ${to} GROUP BY month) inv ON inv.month = m.month
+        LEFT JOIN (SELECT DATE_FORMAT(paid_at, '%Y-%m') AS month, SUM(amount) AS total FROM payment
+                   WHERE paid_at BETWEEN ${from} AND ${to} GROUP BY month) pay ON pay.month = m.month
+        ORDER BY m.month`,
+      p.$queryRaw`
+        SELECT s.name AS name, s.type AS type, COUNT(*) AS n, SUM(ii.price) AS total
+        FROM invoice_item ii
+        JOIN invoice i ON i.invoice_id = ii.invoice_id
+        JOIN order_item oi ON oi.item_id = ii.order_item_id
+        JOIN service s ON s.service_id = oi.service_id
+        WHERE i.created_at BETWEEN ${from} AND ${to}
+        GROUP BY s.service_id, s.name, s.type ORDER BY total DESC LIMIT 10`,
+      p.$queryRaw`
+        SELECT ii.icd10_code AS code,
+               (SELECT d.description FROM diagnosis d WHERE d.icd10_code = ii.icd10_code LIMIT 1) AS description,
+               COUNT(*) AS n, SUM(ii.price) AS total
+        FROM invoice_item ii
+        JOIN invoice i ON i.invoice_id = ii.invoice_id
+        WHERE i.created_at BETWEEN ${from} AND ${to} AND ii.icd10_code IS NOT NULL
+        GROUP BY ii.icd10_code ORDER BY total DESC LIMIT 10`,
+      p.$queryRaw`
+        SELECT s.type AS type, COUNT(*) AS n,
+               AVG(TIMESTAMPDIFF(MINUTE, oi.created_at, oi.completed_at)) AS avg_min,
+               MAX(TIMESTAMPDIFF(MINUTE, oi.created_at, oi.completed_at)) AS max_min
+        FROM order_item oi JOIN service s ON s.service_id = oi.service_id
+        WHERE oi.completed_at BETWEEN ${from} AND ${to}
+        GROUP BY s.type`,
+      p.orderItem.groupBy({ by: ['status'], where: { createdAt: range }, _count: { _all: true } }),
+      p.cdssResult.groupBy({ by: ['reviewStatus'], where: { createdAt: range }, _count: { _all: true } }),
+      p.cdssAlert.groupBy({ by: ['severity'], where: { createdAt: range }, _count: { _all: true } }),
+      p.hl7Message.groupBy({ by: ['direction', 'status'], where: { createdAt: range }, _count: { _all: true } }),
+      p.$queryRaw`
+        SELECT HOUR(created_at) AS hour, COUNT(*) AS n FROM order_item
+        WHERE created_at BETWEEN ${from} AND ${to} GROUP BY hour ORDER BY hour`,
+    ]);
+
+    const count = (rows, key) => Object.fromEntries(rows.map((r) => [r[key], r._count._all]));
+    const appointments = count(appointmentRows, 'status');
+    const apptTotal = Object.values(appointments).reduce((a, b) => a + b, 0);
+    const outbound = hl7Rows.filter((r) => r.direction === 'OUTBOUND');
+    const hl7Sent = outbound.reduce((a, r) => a + r._count._all, 0);
+    const hl7Acked = outbound.filter((r) => r.status === 'ACKED').reduce((a, r) => a + r._count._all, 0);
+    const reviews = count(cdssReview, 'reviewStatus');
+    const reviewed = (reviews.ACCEPTED ?? 0) + (reviews.REJECTED ?? 0);
+    const invoicedTotal = num(invoiced._sum.total);
+    const collectedTotal = num(collected._sum.amount);
+
+    return {
+      period: { from, to },
+      patients: {
+        total: totalPatients,
+        new: newPatients,
+        byGender: count(genderRows, 'gender'),
+        byAge: ageRows.map((r) => ({ band: r.band, count: num(r.n) })),
+        newByMonth: patientsByMonth.map((r) => ({ month: r.month, count: num(r.n) })),
+        appointments: {
+          total: apptTotal,
+          byStatus: appointments,
+          completionRate: apptTotal ? (appointments.COMPLETED ?? 0) / apptTotal : null,
+          noShowRate: apptTotal ? (appointments.NO_SHOW ?? 0) / apptTotal : null,
+        },
+      },
+      finance: {
+        invoiced: invoicedTotal,
+        invoices: invoiced._count._all,
+        collected: collectedTotal,
+        payments: collected._count._all,
+        collectionRate: invoicedTotal ? collectedTotal / invoicedTotal : null,
+        outstanding: num(outstandingRows[0]?.balance),
+        openInvoices: num(outstandingRows[0]?.n),
+        byMethod: byMethod.map((r) => ({ method: r.method, total: num(r._sum.amount), count: r._count._all })),
+        byServiceType: byServiceType.map((r) => ({ type: r.type, total: num(r.total), count: num(r.n) })),
+        byMonth: revenueByMonth.map((r) => ({ month: r.month, invoiced: num(r.invoiced), collected: num(r.collected) })),
+        topServices: topServicesRevenue.map((r) => ({ name: r.name, type: r.type, count: num(r.n), total: num(r.total) })),
+        byDiagnosis: icdRevenue.map((r) => ({ code: r.code, description: r.description, count: num(r.n), total: num(r.total) })),
+      },
+      performance: {
+        turnaround: turnaround.map((r) => ({ type: r.type, completed: num(r.n), avgMinutes: Math.round(num(r.avg_min)), maxMinutes: num(r.max_min) })),
+        itemsByStatus: count(itemStatus, 'status'),
+        ordersByHour: busiestHours.map((r) => ({ hour: num(r.hour), count: num(r.n) })),
+        cdss: {
+          results: Object.values(reviews).reduce((a, b) => a + b, 0),
+          byReview: reviews,
+          acceptanceRate: reviewed ? (reviews.ACCEPTED ?? 0) / reviewed : null,
+          alertsBySeverity: count(criticalAlerts, 'severity'),
+        },
+        hl7: { sent: hl7Sent, acked: hl7Acked, ackRate: hl7Sent ? hl7Acked / hl7Sent : null, failed: outbound.filter((r) => r.status === 'FAILED').reduce((a, r) => a + r._count._all, 0) },
+      },
+    };
+  }
 }

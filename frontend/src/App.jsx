@@ -4,6 +4,7 @@ import RequireRole from './components/layout/RequireRole.jsx';
 import { useAuth } from './lib/AuthContext.jsx';
 import AppointmentsPage from './pages/AppointmentsPage.jsx';
 import AuditPage from './pages/AuditPage.jsx';
+import ReportsPage from './pages/ReportsPage.jsx';
 import BillingPage from './pages/BillingPage.jsx';
 import CdssPage from './pages/CdssPage.jsx';
 import DashboardPage from './pages/DashboardPage.jsx';
@@ -58,6 +59,7 @@ export default function App() {
         <Route path="billing" element={guard(['ADMIN', 'RECEPTIONIST'], <BillingPage />)} />
         <Route path="cdss" element={guard(['ADMIN', 'DOCTOR', 'LAB_TECH', 'RADIOLOGIST'], <CdssPage />)} />
         <Route path="hl7" element={guard(['ADMIN', 'DOCTOR'], <Hl7Page />)} />
+        <Route path="reports" element={guard(['ADMIN'], <ReportsPage />)} />
         <Route path="audit" element={guard(['ADMIN'], <AuditPage />)} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>

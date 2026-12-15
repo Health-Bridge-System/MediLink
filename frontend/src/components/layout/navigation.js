@@ -12,6 +12,7 @@ export const NAV = [
   { to: '/worklist/imaging', label: 'Imaging worklist', icon: 'scan', roles: ['ADMIN', 'RADIOLOGIST', 'DOCTOR'], badge: 'imaging' },
   { section: 'Operations' },
   { to: '/billing', label: 'Billing', icon: 'receipt', roles: ['ADMIN', 'RECEPTIONIST'] },
+  { to: '/reports', label: 'Reports', icon: 'pulse', roles: ['ADMIN'] },
   { to: '/cdss', label: 'Decision support', icon: 'brain', roles: ['ADMIN', 'DOCTOR', 'LAB_TECH', 'RADIOLOGIST'] },
   { section: 'Integration' },
   { to: '/hl7', label: 'HL7 messages', icon: 'message', roles: ['ADMIN', 'DOCTOR'] },
