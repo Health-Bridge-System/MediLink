@@ -83,3 +83,22 @@ The imaging module now depends on an `OrthancClient` through dependency injectio
 Orthanc provides the PACS storage and DICOMweb endpoints. OHIF is served in a separate container; its nginx configuration proxies `/dicom-web/` and `/wado` to Orthanc so the browser can load the original images without a cross-origin request. The React study page embeds OHIF rather than drawing generated pixels.
 
 The imaging CDSS listener calls the Python FastAPI service. Python retrieves the study archive from Orthanc and performs transparent technical checks on identifiers, patient-ID consistency, modality, pixel-data decoding, intensity range and dimensions. The result is saved in `cdss_result` and requires clinician review. These checks are quality-control support only, not automated disease diagnosis. The existing JavaScript lab rules remain responsible for abnormal/critical laboratory alerts and duplicate-order warnings.
+
+## Phase 4: HL7 integration, analytics and the patient portal
+
+**HL7 over MLLP.** The `hl7` module listens to clinical events (patient registered, appointment booked,
+order placed, results recorded, report signed), builds the HL7 v2.5.1 message (`hl7.builder.js`) and sends it
+to the EMR over MLLP (`mllp.client.js`). Every message and the EMR's reply are stored in `hl7_message`; a message
+that is not acknowledged with `AA` is marked `FAILED` and can be resent. The same module sends queries
+(QRY^A19, QRY^R02, SQM^S25) and parses the replies for the patient page. No other module calls the HL7 module:
+they only emit events, so the EMR can be down without breaking registration, ordering or billing.
+
+**EMR server (`emr/`).** A separate process, so the exchange is between two real systems over TCP. It stores what it
+receives in a JSON file and answers ACKs and queries. Details in [hl7.md](hl7.md).
+
+**Reports.** `ReportsService.analytics` builds the report for a date range with aggregate queries over the existing
+tables (no report tables): patients, appointments, invoices, payments, invoice items with ICD-10 codes, order items,
+CDSS results and HL7 messages. Only administrators may call it.
+
+**Patient portal rules.** Ownership is enforced in the services, not only in the UI: a patient can read and pay
+only their own invoices (card only), and can change only their phone, email and address.

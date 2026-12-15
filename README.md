@@ -1,71 +1,104 @@
-# MediLink — Integrated Laboratory & Imaging System
+# MediLink: Integrated Laboratory & Imaging System
 
-MediLink connects patient records, appointments, diagnostic orders, laboratory results, medical imaging, reports, billing and clinical decision support.
+MediLink runs a diagnostic center: patients and appointments, doctors' orders, laboratory results, medical
+imaging with a PACS and a DICOM viewer, clinical decision support, radiology reports, billing with ICD-10,
+reports and analytics, and HL7 exchange with the hospital EMR.
 
-## Technology
+*Healthcare Information Systems course project, Team 02, Cairo University (SBME).*
 
-| Layer | Technology |
+## Features
+
+| Area | What MediLink does |
 |---|---|
-| Frontend | React 19, Vite, React Router |
-| Backend | Node.js, Express 5, Zod, JWT |
-| Database | MySQL 8.4, Prisma 6 |
-| PACS | Orthanc with DICOMweb |
-| DICOM viewer | OHIF Viewer 3.9.2 |
-| Imaging CDSS | Python, FastAPI, pydicom and NumPy |
+| Access | Secure login (bcrypt, JWT), roles: Admin, Doctor, Lab technician, Radiologist, Receptionist, Patient; audit log |
+| Patient portal | Self-registration, profile editing, appointment booking, full medical record, prescriptions and treatment plans, online bill payment, scan viewing |
+| Appointments | Booking, check-in, cancellation; doctors see their own schedule |
+| Orders & lab | Orders with ICD-10 diagnoses and priority, lab and imaging worklists, result entry with automatic flags |
+| Billing | Invoice created when an order completes, ICD-10 code per line, partial payments (cash, card, insurance) |
+| Reports & analytics | Patient statistics, financial insights, system performance, charts, CSV export, print to PDF |
+| Imaging | Real DICOM upload to an Orthanc PACS (DICOMweb), studies linked to orders |
+| DICOM viewer | Zoom, pan, rotate, invert, window/level and presets, smoothing, sharpening, noise reduction, MPR, 3D volume rendering, length/ROI/note annotations saved to the record, side-by-side compare, OHIF |
+| CDSS | Lab: critical values, duplicate orders. Imaging (Python, pydicom): chest-CT emphysema index (LAA%-950) and lung nodules with Fleischner 2017 advice; image-quality checks for every study; clinician accept/reject |
+| HL7 | v2.5.1 over MLLP with an EMR server: ADT^A04, SIU^S12, ORM^O01, ORU^R01 with ACKs, and QRY^A19, QRY^R02, SQM^S25 queries |
 
-## Phase 3 status
+## Architecture
 
-- Real DICOM instances are uploaded from the imaging worklist to Orthanc. The old generated canvas images and placeholder series acquisition have been removed.
-- Study and series UIDs, modality, descriptions and instance counts are read from PACS metadata and linked to the selected MediLink order.
-- OHIF opens the real study through DICOMweb. Its standard viewer tools include window/level, zoom, pan, stack scrolling, rotation, inversion, measurements, annotations and cine. MPR/3D tools depend on the uploaded study containing suitable volumetric data. OHIF viewer annotations are not yet synchronized to MediLink's separate annotation table.
-- The Python CDSS checks DICOM identifiers, patient-ID consistency, modality consistency, pixel-data availability/decoding and basic pixel-intensity range. It is explainable technical quality control, not an AI disease classifier or diagnosis.
-- Existing lab CDSS rules remain active for critical/abnormal results and possible duplicate orders.
-- The test-only CT phantom in `sample-data/` is synthetic software test data; it is not loaded into the website automatically and must not be used for clinical interpretation.
-
-## Start here
-
-Follow the Windows command-by-command instructions in [docs/phase3-runbook.md](docs/phase3-runbook.md).
-
-Requirements:
-- Docker Desktop running (Linux containers).
-- Node.js 20+ (Node 22 recommended).
-- npm.
-- Windows CMD or PowerShell.
-
-The local development stack uses:
-- Web app: http://localhost:5173
-- API: http://localhost:4000/api
-- OHIF viewer: http://localhost:3001
-- Orthanc PACS REST / Explorer: http://localhost:8042
-- Python CDSS health: http://localhost:8000/health
-- MySQL: localhost:3307
-
-## Demo accounts
-
-The seed script creates demo accounts with the shared password `MediLink#2026`. Examples:
-- Radiologist: `rad.youssef`
-- Doctor: `dr.nour`
-- Administrator: `admin`
-
-**Important:** `npm run db:seed` clears and recreates the demo database. Do not run it against data you need to keep. For an existing Phase 2 database, use the one-time cleanup instructions in the Phase 3 runbook instead.
-
-## Project structure
-
-```text
-MediLink/
-├── backend/                 Express API, Prisma schema, migrations and seed
-├── frontend/                React website
-├── imaging/viewer/          OHIF iframe integration
-├── cdss/                    Python DICOM quality-control service
-├── ohif/                    OHIF DICOMweb and nginx configuration
-├── sample-data/              Test-only DICOM CT phantom
-├── database/                 SQL schema and Phase 3 cleanup script
-├── docs/                     Architecture and Phase 3 runbook
-└── docker-compose.yml
+```mermaid
+flowchart LR
+  subgraph Clients
+    W[Web app<br/>React 19 + Vite<br/>:5173]
+    OH[OHIF viewer<br/>:3001]
+    EC[EMR console<br/>:8090]
+  end
+  W -- REST/JSON + JWT --> API[MediLink API<br/>Node.js + Express 5<br/>:4000]
+  API -- Prisma --> DB[(MySQL 8.4<br/>:3307)]
+  API -- REST / DICOMweb --> PACS[Orthanc PACS<br/>:8042]
+  API -- HTTP --> CDSS[Imaging CDSS<br/>Python FastAPI + pydicom<br/>:8000]
+  CDSS -- DICOMweb --> PACS
+  API -- HL7 v2.5.1 over MLLP --> EMR[Hospital EMR<br/>:2575]
+  EC --- EMR
+  OH -- DICOMweb --> PACS
 ```
 
-## Clinical and deployment limitations
+The backend is modular: one folder per feature (`backend/src/modules/*`), dependency injection, and an
+event bus so that, for example, completing an order triggers billing, HL7 and CDSS without the modules
+importing each other. See [docs/architecture.md](docs/architecture.md).
 
-This is a university project/demo configuration, not a production medical deployment. Orthanc is configured without authentication but its host ports are bound to `127.0.0.1`; do not expose these ports to a network. The demo JWT account mode should be disabled outside local demonstrations. The imaging CDSS is limited to technical DICOM quality checks; it does not provide disease predictions. A real diagnostic AI model would require an appropriate validated model, representative labelled data, external validation, clinical governance and regulatory review. The radiologist remains responsible for image interpretation and the signed report.
+| Folder | Contents |
+|---|---|
+| `backend/` | Express API, Prisma schema, migrations, seed, tests |
+| `frontend/` | React website |
+| `imaging/viewer/` | MediLink DICOM viewer (stack, MPR, 3D, filters, annotations, compare) |
+| `cdss/` | Python imaging CDSS service |
+| `emr/` | Hospital EMR server: HL7 over MLLP, web console, command-line client |
+| `ohif/` | OHIF viewer configuration and gateway |
+| `sample-data/` | Synthetic chest CT phantoms and DICOM tools |
+| `database/` | Plain-SQL schema |
+| `docs/` | Documentation (below) |
 
-HL7 messages are still handled by the existing project workflow/EMR simulator; this Phase 3 package does not add a live hospital MLLP connection.
+## Quick start
+
+Requirements: Docker, Node.js 20+, npm.
+
+```bash
+docker compose up -d --build                 # MySQL, Orthanc, CDSS, EMR, OHIF
+cd backend && cp .env.example .env           # set JWT_SECRET
+npm install && npx prisma migrate deploy && npm run db:seed && npm run dev
+cd ../frontend && npm install && npm run dev
+```
+
+Open http://localhost:5173. Demo accounts share the password `MediLink#2026`:
+`admin`, `dr.salma`, `lab.mona`, `rad.youssef`, `reception.rania`, `aya.mahmoud` (patient).
+`npm run db:seed` **erases** the database and recreates the demo data.
+
+Step-by-step instructions (including Windows): [docs/phase3-runbook.md](docs/phase3-runbook.md) and the
+[administrator guide](docs/user-guide-admin.md).
+
+## Tests
+
+```bash
+cd backend && npm test        # 21 integration tests (needs the Docker services and seeded database)
+cd emr && npm test            # EMR / HL7 tests
+cd frontend && npm run build
+```
+
+## Documentation
+
+| Document | For |
+|---|---|
+| [Patient guide](docs/user-guide-patient.md) | Patients |
+| [Clinical staff guide](docs/user-guide-clinical.md) | Receptionists, doctors, lab technicians, radiologists |
+| [Administrator guide](docs/user-guide-admin.md) | Installation, configuration, monitoring, backups |
+| [Architecture](docs/architecture.md) | Backend design |
+| [Database schema](docs/database.md) | All tables and relations |
+| [REST API](docs/api.md) | Every endpoint and who may call it |
+| [HL7 interface](docs/hl7.md) | Messages, segments, ACK codes, examples |
+| [Imaging](imaging/README.md) | PACS, viewer and CDSS details |
+| [Project management](docs/project-management.md) | Team, Agile phases, Git workflow, code style |
+| [EMR server](emr/README.md) | The HL7 counterpart |
+
+## Limitations
+
+This is a university prototype, not a certified medical device. The CDSS rules were tested on synthetic
+phantoms only, and their output is advice for clinicians, not a diagnosis. Online payment is simulated.
+The PACS, CDSS and EMR have no authentication and listen on 127.0.0.1 only; they must not be exposed to a network.
