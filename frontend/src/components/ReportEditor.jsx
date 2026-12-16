@@ -4,9 +4,10 @@ import Icon from './ui/Icon.jsx';
 import StatusBadge from './ui/StatusBadge.jsx';
 import { dateTime } from '../lib/format.js';
 import { check, reportSchema } from '../lib/schemas.js';
+import { printReport } from '../lib/printReport.js';
 
 // Radiologists edit drafts and sign the final report; everyone else reads it.
-export default function ReportEditor({ report, editable, onSave, busy }) {
+export default function ReportEditor({ report, study, editable, onSave, busy }) {
   const [values, setValues] = useState({ findings: report?.findings ?? '', impression: report?.impression ?? '' });
   const [errors, setErrors] = useState({});
 
@@ -34,7 +35,14 @@ export default function ReportEditor({ report, editable, onSave, busy }) {
           </span>
           <h3>Radiology report</h3>
         </div>
-        {report && <StatusBadge value={report.status} />}
+        <div className="row" style={{ gap: 8 }}>
+          {report?.status === 'FINAL' && study && (
+            <button className="btn btn-ghost btn-sm no-print" onClick={() => printReport(study)}>
+              <Icon name="file" size={14} /> Print report
+            </button>
+          )}
+          {report && <StatusBadge value={report.status} />}
+        </div>
       </div>
       <div className="card-body">
         {locked ? (

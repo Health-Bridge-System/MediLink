@@ -134,6 +134,7 @@ export default function StudyPage() {
                 )}
                 <ReportEditor
                   report={study.report}
+                  study={study}
                   editable={is('RADIOLOGIST')}
                   busy={busy}
                   onSave={(body) => run(() => api.put(`/imaging/studies/${study.id}/report`, body), body.status === 'FINAL' ? 'Report signed and released' : 'Draft saved')}
